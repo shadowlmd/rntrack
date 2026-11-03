@@ -202,10 +202,10 @@ static int CheckMaskMode(char *f)
 }
 
 
-static int ctoi(char *s)
+static unsigned long ctoi(char *s)
 {
     char *foo;
-    int res = 0;
+    unsigned long res = 0;
 
     res = strtoul(s, &foo, 0);
     if (*foo)	/* parse error */
@@ -4461,7 +4461,8 @@ yyreduce:
     {
         FILE *fp = NULL;
         char buf[512],*p,*q;
-        int in,on,count;
+        unsigned long in,on;
+        int count;
         int line = 0;
 
         act->_Act = ACT_RECODE;
@@ -4485,15 +4486,15 @@ yyreduce:
             if (p != NULL && q != NULL)
             {
                 in = ctoi((char *)p);
-                if (in > 255)
+                on = ctoi((char *)q);
+                if (in > 255 || on > 255)
                 {
-                    sprintf(buf, "%s: Error in line %d.", (yyvsp[0].ch), line);
+                    snprintf(buf, sizeof(buf), "%s: Error in line %d.", (yyvsp[0].ch), line);
                     yyerror(buf);
                     fclose(fp);
                     free(act->_TplName);
                     YYABORT;
                 }
-                on=ctoi((char *)q);
                 if (in != 0 && on != 0)
                 {
                     if (count++ < 256 )
@@ -4502,7 +4503,7 @@ yyreduce:
                     }
                     else
                     {
-                        sprintf(buf,"Char map table \"%s\" is big",(yyvsp[0].ch));
+                        snprintf(buf, sizeof(buf), "Char map table \"%s\" is big",(yyvsp[0].ch));
                         yyerror(buf);
                         fclose(fp);
                         free(act->_TplName);

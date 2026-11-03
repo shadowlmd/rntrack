@@ -286,6 +286,57 @@ def pkt_move_all(w):
     check(len(netmail()) == 2, "two messages moved")
 
 
+# ---- Recode action and its char map table --------------------------------
+
+def recode_run(table, rc=0):
+    with open("table.txt", "w") as f:
+        f.write(table)
+    return run('ScanDir: "netmail"\nMask: * * * * * *\n'
+               'Action: Recode "table.txt"\n', rc=rc)
+
+
+@test
+def recode_message(w):
+    """Recode converts the names, the subject and the text (regression)."""
+    msg_create("netmail", 1, 0x0100, "ABC")
+    recode_run("65 97\n84 116\n")
+    raw = msg_raw_fields("netmail/1.msg")
+    check(raw["subj"].split(b"\0")[0] == b"aBC", "subject recoded, got %r" %
+          raw["subj"].split(b"\0")[0])
+    check(raw["from"].split(b"\0")[0] == b"tester", "from recoded")
+    check(raw["to"].split(b"\0")[0] == b"tester", "to recoded")
+    with open("netmail/1.msg", "rb") as f:
+        check(b"test message body." in f.read(), "text recoded")
+    check_terminated("netmail/1.msg")
+
+
+@test
+def recode_full_length_subject(w):
+    """A subject of the full field length (71 characters) is recoded and
+    keeps its terminating zero."""
+    msg_create("netmail", 1, 0x0100, "A" * 71)
+    recode_run("65 97\n")
+    raw = msg_raw_fields("netmail/1.msg")
+    check(raw["subj"] == b"a" * 71 + b"\0", "subject recoded, got %r" %
+          raw["subj"])
+
+
+@test
+def recode_table_bad_values(w):
+    """Char codes outside 0..255 in the char map table are a config error:
+    a negative code is not used as an index before the table, a too big one
+    is not truncated."""
+    for line in ("-1 65", "-200 65", "4294967295 65", "4294967296 65",
+                 "65 256", "65 -1", "65 4294967361"):
+        msg_create("netmail", 1, 0x0100, "ABC")
+        log = recode_run("66 98\n%s\n" % line, rc=1)
+        check("table.txt: Error in line 2." in log,
+              "%r: error in the log\n%s" % (line, log))
+        raw = msg_raw_fields("netmail/1.msg")
+        check(raw["subj"].split(b"\0")[0] == b"ABC",
+              "%r: message is not changed" % line)
+
+
 # ---- Packets without the terminating zero word ---------------------------
 
 NO_TERMINATOR = ((b"\0", "one zero byte"), (b"", "nothing"))

@@ -1149,17 +1149,18 @@ void cMSG::Recode(char * RecodeTable)
         }
     }
 
-    for(i = 0; i < 72; i++)
+    // Recode the strings only, so that the terminating zero is kept
+    for(i = 0; i < 72 && _Subject[i] != '\0'; i++)
     {
         _Subject[i] = RecodeTable[(unsigned char)_Subject[i]];
     }
 
-    for(i = 0; i < 36; i++)
+    for(i = 0; i < 36 && _FromName[i] != '\0'; i++)
     {
         _FromName[i] = RecodeTable[(unsigned char)_FromName[i]];
     }
 
-    for(i = 0; i < 36; i++)
+    for(i = 0; i < 36 && _ToName[i] != '\0'; i++)
     {
         _ToName[i] = RecodeTable[(unsigned char)_ToName[i]];
     }
