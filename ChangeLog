@@ -4,7 +4,7 @@
 ! - Bug fixed
 # - Added feature or changes
 
-X.X.X YYYY-MM-DD (tag "vX.X.X")
+2.4.0 2026-11-03 (tag "v2.4.0")
 -------------------------------
 ! fix Dir flag set spuriously on rewritten messages (native Direct attribute
   in JAM, bit 0x0400 in *.MSG, Squish and packets); the bug appeared in 2.0.55
