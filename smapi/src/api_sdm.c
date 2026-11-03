@@ -119,6 +119,16 @@ MSGA * MSGAPI SdmOpenArea(byte * name, word mode, word type)
     }
 
     memset((byte *)mh->apidata, '\0', sizeof(struct _sdmdata));
+    /* Room for a trailing delimiter, "%u.msg" and the terminating zero */
+    Mhd->base    = (byte *)palloc(strlen((char *)name) + 2);
+    Mhd->msgname = (byte *)palloc(strlen((char *)name) + 2 + 10 + 4 + 1);
+
+    if(Mhd->base == NULL || Mhd->msgname == NULL)
+    {
+        msgapierr = MERR_NOMEM;
+        goto ErrOpen;
+    }
+
     strcpy((char *)Mhd->base, (char *)name);
     Add_Trailing((char *)Mhd->base, PATH_DELIM);
     Mhd->hwm       = (dword) - 1L;
@@ -153,6 +163,8 @@ ErrOpen:
         {
             if(mh->apidata)
             {
+                pfree(Mhd->base);
+                pfree(Mhd->msgname);
                 pfree(mh->apidata);
             }
 
@@ -207,8 +219,16 @@ int SdmDeleteBase(char * name)
         FFindClose(ff);
     }
 
+    temp = (char *)malloc(strlen(name) + 9);
+
+    if(temp == NULL)
+    {
+        return FALSE;
+    }
+
     sprintf(temp, "%slastread", name);
     unlink(temp);
+    free(temp);
     rmdir(name);
     return TRUE; /* rmdir error is ok */
 } /* SdmDeleteBase */
@@ -270,6 +290,8 @@ static sword _XPENTRY SdmCloseArea(MSGA * mh)
         pfree(Mhd->msgnum);
     }
 
+    pfree(Mhd->base);
+    pfree(Mhd->msgname);
     pfree(mh->apidata);
     pfree(mh->api);
     mh->id = 0L;
@@ -280,7 +302,7 @@ static sword _XPENTRY SdmCloseArea(MSGA * mh)
 
 static MSGH * _XPENTRY SdmOpenMsg(MSGA * mh, word mode, dword msgnum)
 {
-    byte msgname[PATHLEN];
+    byte * msgname;
     int handle, filemode;
     int owrite   = FALSE;
     dword msguid = 0;
@@ -290,6 +312,8 @@ static MSGH * _XPENTRY SdmOpenMsg(MSGA * mh, word mode, dword msgnum)
     {
         return NULL;
     }
+
+    msgname = Mhd->msgname;
 
     if(msgnum == MSGNUM_CUR)
     {
@@ -792,7 +816,8 @@ static sword _XPENTRY SdmWriteMsg(MSGH * msgh,
             return -1;
         }
 
-        if(text[textlen])
+        /* Terminate the text if it is passed without the trailing zero */
+        if(textlen && text[textlen - 1])
         {
             if(farwrite(msgh->fd, "", 1) != 1)
             {
@@ -809,7 +834,7 @@ static sword _XPENTRY SdmWriteMsg(MSGH * msgh,
 static sword _XPENTRY SdmKillMsg(MSGA * mh, dword msgnum)
 {
     dword hwm;
-    byte temp[PATHLEN];
+    byte * temp;
     UMSGID msguid;
 
     if(InvalidMh(mh))
@@ -824,6 +849,7 @@ static sword _XPENTRY SdmKillMsg(MSGA * mh, dword msgnum)
     }
 
     msguid = SdmMsgnToUid(mh, msgnum);
+    temp   = Mhd->msgname;
 
     /* Remove the message number from our private index */
     memmove(Mhd->msgnum + msgnum - 1, Mhd->msgnum + msgnum,
@@ -1349,7 +1375,7 @@ static void MSGAPI Convert_Xmsg_To_Fmsg(XMSG * msg, struct _omsg * fmsg)
 
 int _XPENTRY WriteZPInfo(XMSG * msg, void(_stdc * wfunc)(byte * str), byte * kludges)
 {
-    byte temp[PATHLEN], * null = (byte *)"";
+    byte temp[64], * null = (byte *)"";
     int bytes = 0;
 
     if(!wfunc)

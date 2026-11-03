@@ -127,7 +127,13 @@ static struct _apifuncs sq_funcs =
 /* Open the .SQD and .SQI files for an existing base */
 static unsigned near _SquishOpenBaseFiles(HAREA ha, byte * szName, int mode)
 {
-    char szFile[PATHLEN];
+    char * szFile = (char *)palloc(strlen((char *)szName) + 5);
+
+    if(!szFile)
+    {
+        msgapierr = MERR_NOMEM;
+        return FALSE;
+    }
 
     (void)strcpy(szFile, (char *)szName);
     (void)strcat(szFile, dot_sqd);
@@ -149,6 +155,7 @@ static unsigned near _SquishOpenBaseFiles(HAREA ha, byte * szName, int mode)
 
     if(Sqd->sfd == -1)
     {
+        pfree(szFile);
         msgapierr = MERR_NOENT;
         return FALSE;
     }
@@ -159,6 +166,7 @@ static unsigned near _SquishOpenBaseFiles(HAREA ha, byte * szName, int mode)
 
     if(Sqd->ifd == -1)
     {
+        pfree(szFile);
         (void)close(Sqd->sfd);
         msgapierr = MERR_NOENT;
         return FALSE;
@@ -170,17 +178,26 @@ static unsigned near _SquishOpenBaseFiles(HAREA ha, byte * szName, int mode)
     ha->lck_path = sstrdup(szFile);
 #endif
 
+    pfree(szFile);
     return TRUE;
 } /* _SquishOpenBaseFiles */
 
 /* Delete the .SQD and .SQI files for an area */
 static unsigned near _SquishUnlinkBaseFiles(byte * szName)
 {
-    char szFile[PATHLEN];
+    char * szFile;
     unsigned rc = TRUE;
 
-    if(!szName || (szName && (strlen((char *)szName) + 5 > PATHLEN)))
+    if(!szName)
     {
+        return FALSE;
+    }
+
+    szFile = (char *)palloc(strlen((char *)szName) + 5);
+
+    if(!szFile)
+    {
+        msgapierr = MERR_NOMEM;
         return FALSE;
     }
 
@@ -216,6 +233,7 @@ static unsigned near _SquishUnlinkBaseFiles(byte * szName)
         rc = FALSE;
     }
 
+    pfree(szFile);
     return rc;
 } /* _SquishUnlinkBaseFiles */
 
@@ -277,6 +295,8 @@ unsigned _SquishCopyBaseToData(HAREA ha, SQBASE * psqb)
 unsigned _SquishCopyDataToBase(HAREA ha, SQBASE * psqb)
 {
     (void)memset(psqb, 0, sizeof(SQBASE));
+    /* Keep the base name from the header read from the disk */
+    (void)memcpy(psqb->base, Sqd->sqbDelta.base, sizeof psqb->base);
     psqb->len             = Sqd->cbSqbase;
     psqb->sz_sqhdr        = Sqd->cbSqhdr;
     psqb->skip_msg        = Sqd->wSkipMsg;
@@ -310,6 +330,11 @@ static unsigned near _SquishSetBaseDefaults(HAREA ha)
 /* Fill out the initial values in a Squish base header */
 static unsigned near _SquishFillBaseHeader(SQBASE * psqb, byte * szName)
 {
+    char * name = strrchr((char *)szName, PATH_DELIM);
+
+    /* The base field is optional: store only the name of the base without
+       the path, truncated to the field size */
+    name = name ? name + 1 : (char *)szName;
     psqb->len        = SQBASE_SIZE;
     psqb->rsvd1      = 0;
     psqb->num_msg    = 0L;
@@ -317,8 +342,8 @@ static unsigned near _SquishFillBaseHeader(SQBASE * psqb, byte * szName)
     psqb->skip_msg   = 0L;
     psqb->high_water = 0L;
     psqb->uid        = 1L;
-    (void)strncpy((char *)(psqb->base), (char *)szName, sizeof(psqb->base) - 1);
-    psqb->base[sizeof(psqb->base) - 1] = '\0';
+    (void)memset(psqb->base, 0, sizeof psqb->base);
+    (void)strncpy((char *)(psqb->base), name, sizeof psqb->base - 1);
     psqb->begin_frame     = NULL_FRAME;
     psqb->last_frame      = NULL_FRAME;
     psqb->free_frame      = NULL_FRAME;
@@ -604,25 +629,28 @@ sword _XPENTRY apiSquishCloseArea(HAREA ha)
 /* This function ensures that the specified Squish base name exists */
 sword MSGAPI SquishValidate(byte * szName)
 {
-    char szFile[PATHLEN];
+    char * szFile = (char *)palloc(strlen((char *)szName) + 5);
+    sword rc;
+
+    if(!szFile)
+    {
+        msgapierr = MERR_NOMEM;
+        return FALSE;
+    }
 
     (void)strcpy(szFile, (char *)szName);
     (void)strcat(szFile, dot_sqd);
+    rc = fexist(szFile);
 
-    if(!fexist(szFile))
+    if(rc)
     {
-        return FALSE;
+        (void)strcpy(szFile, (char *)szName);
+        (void)strcat(szFile, dot_sqi);
+        rc = fexist(szFile);
     }
 
-    (void)strcpy(szFile, (char *)szName);
-    (void)strcat(szFile, dot_sqi);
-
-    if(!fexist(szFile))
-    {
-        return FALSE;
-    }
-
-    return TRUE;
+    pfree(szFile);
+    return rc ? TRUE : FALSE;
 }
 
 void _SquishInit()

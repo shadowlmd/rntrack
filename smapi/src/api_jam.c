@@ -1501,35 +1501,39 @@ static dword _XPENTRY JamGetCtrlLen(MSGH * msgh)
 
 sword MSGAPI JamValidate(byte * name)
 {
-    byte temp[PATHLEN];
+    char * temp;
+    sword rc;
 
     if(!name || !*name)
     {
         return FALSE;
     }
 
-    sprintf((char *)temp, "%s%s", name, EXT_HDRFILE);
+    temp = (char *)palloc(strlen((char *)name) + 5);
 
-    if(!fexist((char *)temp))
+    if(!temp)
     {
+        msgapierr = MERR_NOMEM;
         return FALSE;
     }
 
-    sprintf((char *)temp, "%s%s", name, EXT_TXTFILE);
+    sprintf(temp, "%s%s", name, EXT_HDRFILE);
+    rc = fexist(temp);
 
-    if(!fexist((char *)temp))
+    if(rc)
     {
-        return FALSE;
+        sprintf(temp, "%s%s", name, EXT_TXTFILE);
+        rc = fexist(temp);
     }
 
-    sprintf((char *)temp, "%s%s", name, EXT_IDXFILE);
-
-    if(!fexist((char *)temp))
+    if(rc)
     {
-        return FALSE;
+        sprintf(temp, "%s%s", name, EXT_IDXFILE);
+        rc = fexist(temp);
     }
 
-    return TRUE;
+    pfree(temp);
+    return rc ? TRUE : FALSE;
 } /* JamValidate */
 
 void Jam_CloseFile(JAMBASE * jambase)

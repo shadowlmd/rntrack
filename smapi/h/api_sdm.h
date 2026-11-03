@@ -50,7 +50,8 @@ struct _msgh
 
 struct _sdmdata
 {
-    byte base[80];
+    byte *base;            /* path to the area with trailing delimiter */
+    byte *msgname;         /* buffer for a message file name in the area */
 
     unsigned *msgnum;      /* has to be of type 'int' for qksort() fn */
     word msgnum_len;
