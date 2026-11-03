@@ -5,6 +5,9 @@
 #                   against ../MakeFiles/linux/rntrack
 # make RNTRACK=/path/to/rntrack
 #                 - run the tests against another executable
+# make SANITIZE=-fsanitize=address
+#                 - build msgtool with AddressSanitizer (use with an ASan
+#                   build of RNtrack; run "make clean" when changing it)
 # make clean      - remove build results
 #
 
@@ -16,8 +19,9 @@ RNTRACK ?= $(ROOTDIR)/MakeFiles/linux/rntrack
 SMAPI_SRCS := $(wildcard $(SMAPIDIR)/src/*.c)
 SMAPI_OBJS := $(patsubst $(SMAPIDIR)/src/%.c,$(BUILDDIR)/%.o,$(SMAPI_SRCS))
 
-CFLAGS := -O2 -Wall -funsigned-char -I$(SMAPIDIR)/h -DUNIX
-CXXFLAGS := -O2 -Wall -I$(SMAPIDIR)/h -Dunix -D__linux__
+SANITIZE ?=
+CFLAGS := -O2 -g -Wall -funsigned-char -I$(SMAPIDIR)/h -DUNIX $(SANITIZE)
+CXXFLAGS := -O2 -g -Wall -I$(SMAPIDIR)/h -Dunix -D__linux__ $(SANITIZE)
 
 .PHONY: all test clean
 
@@ -25,6 +29,7 @@ all: test
 
 test: $(BUILDDIR)/msgtool
 	python3 run_tests.py --rntrack $(RNTRACK) --msgtool $(BUILDDIR)/msgtool
+	python3 run_smapi_tests.py --rntrack $(RNTRACK) --msgtool $(BUILDDIR)/msgtool
 
 $(BUILDDIR)/msgtool: msgtool.cpp $(SMAPI_OBJS)
 	g++ $(CXXFLAGS) -o $@ msgtool.cpp $(SMAPI_OBJS)
