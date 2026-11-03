@@ -286,6 +286,85 @@ def pkt_move_all(w):
     check(len(netmail()) == 2, "two messages moved")
 
 
+# ---- Packets without the terminating zero word ---------------------------
+
+NO_TERMINATOR = ((b"\0", "one zero byte"), (b"", "nothing"))
+TERM_WARNING = "missing or incomplete terminator in PKT 'pktin/1.pkt'"
+
+
+@test
+def pkt_no_terminator_move(w):
+    """A packet which ends with one zero byte or without the zero word (e.g.
+    D'Bridge 4) is not bad: a moved message is removed from it, the packet is
+    rebuilt with the zero word, and the next run does not move it again."""
+    for tail, what in NO_TERMINATOR:
+        shutil.rmtree("pktin", ignore_errors=True)
+        shutil.rmtree("netmail", ignore_errors=True)
+        first = pkt_msg("first")
+        pkt_write("pktin/1.pkt", [first, pkt_msg("second")], tail=tail)
+        cfg = ('ScanDir: "#pktin"\nMask: * * * * "second" *\n'
+               'Action: Move "netmail"\n')
+        log = run(cfg)
+        check(TERM_WARNING in log, "%s: warning in log" % what)
+        check("Error" not in log and "skipped" not in log,
+              "%s: packet is not bad\n%s" % (what, log))
+        check([m["subj"] for m in netmail()] == ["second"],
+              "%s: message moved" % what)
+        with open("pktin/1.pkt", "rb") as f:
+            check(f.read() == pkt_header() + first + b"\0\0",
+                  "%s: packet rebuilt with the zero word" % what)
+        run(cfg)
+        check(len(netmail()) == 1, "%s: not moved again" % what)
+
+
+@test
+def pkt_no_terminator_unchanged(w):
+    """A packet without the zero word whose messages are all kept is not
+    changed and is not reported bad."""
+    for tail, what in NO_TERMINATOR:
+        shutil.rmtree("pktin", ignore_errors=True)
+        shutil.rmtree("netmail", ignore_errors=True)
+        data = pkt_write("pktin/1.pkt", [pkt_msg("first"),
+                                         pkt_msg("second")], tail=tail)
+        log = run('ScanDir: "#pktin"\nMask: * * * * * *\n'
+                  'Action: Copy "netmail"\n')
+        check(TERM_WARNING in log, "%s: warning in log" % what)
+        check("Error" not in log and "skipped" not in log,
+              "%s: packet is not bad\n%s" % (what, log))
+        check(len(netmail()) == 2, "%s: two messages copied" % what)
+        with open("pktin/1.pkt", "rb") as f:
+            check(f.read() == data, "%s: packet is not changed" % what)
+
+
+@test
+def pkt_no_terminator_move_all(w):
+    """Moving all messages from a packet without the zero word removes the
+    packet."""
+    for tail, what in NO_TERMINATOR:
+        shutil.rmtree("pktin", ignore_errors=True)
+        shutil.rmtree("netmail", ignore_errors=True)
+        pkt_write("pktin/1.pkt", [pkt_msg("first"), pkt_msg("second")],
+                  tail=tail)
+        run('ScanDir: "#pktin"\nMask: * * * * * *\n'
+            'Action: Move "netmail"\n')
+        check(not os.path.exists("pktin/1.pkt"), "%s: packet removed" % what)
+        check(len(netmail()) == 2, "%s: two messages moved" % what)
+
+
+@test
+def pkt_one_garbage_byte_is_bad(w):
+    """One non-zero byte after the last message is garbage: the packet is
+    bad as before."""
+    data = pkt_write("pktin/1.pkt", [pkt_msg("first")], tail=b"\x01")
+    log = run('ScanDir: "#pktin"\nMask: * * * * * *\n'
+              'Action: Copy "netmail"\n')
+    check("Unable to read signature from PKT 'pktin/1.pkt'" in log and
+          "PKT 'pktin/1.pkt' skipped" in log, "packet is bad and skipped")
+    check(TERM_WARNING not in log, "no warning about the terminator")
+    with open("pktin/1.pkt", "rb") as f:
+        check(f.read() == data, "packet is not changed")
+
+
 # ---- Unpacking outbound (ScanDir: ... Unpack) ----------------------------
 
 def unpack_run():
