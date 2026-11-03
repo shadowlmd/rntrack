@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+#
+#  RNtrack regression tests for the outbound, file boxes and file attaches:
+#  names of packets, ?LO, busy flags and file boxes for all outbound styles
+#  and flavours, ?LO contents, attach actions, bad packets, unpacking the
+#  outbound. Every test is also run with long paths (more than 1024
+#  characters) where the path comes from the config.
+#
+#  Usage: run_outbound_tests.py --rntrack <rntrack> --msgtool <msgtool>
+#                               [-k <substring>] [-v] [--keep]
+#
+#  Run it also against an AddressSanitizer build of RNtrack.
+#
+
+import argparse
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+import run_tests as rt
+import run_pkt_tests as rp
+from run_tests import TestFailure, check, msg_create, msg_read, split_body
+
+ARGS = None
+TESTS = []
+
+H_FILE = 0x0010
+H_LOCAL = 0x0100
+FLAVOURS = ("Normal", "Hold", "Crash", "Direct", "Immediate")
+BSO_EXT = {"Normal": "o", "Hold": "h", "Crash": "c", "Direct": "d",
+           "Immediate": "i"}
+
+
+def test(func):
+    TESTS.append(func)
+    return func
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+def run(body, head="", rc=0, outbound="out"):
+    """Run RNtrack in the current directory with the config head, the
+    global statements `head` and the ScanDir part `body`. Returns the log."""
+    for d in ("netmail", "files"):
+        os.makedirs(d, exist_ok=True)
+    os.makedirs(outbound, exist_ok=True)
+    cfg = ('Address: 2:5030/1997\nSysopName: "Tester"\n'
+           'LogFile: "rntrack.log"\nLogLevel: 2\nOutbound: "%s"\n'
+           'BadMessages: Skip\n' % outbound)
+    with open("rntrack.cfg", "w") as f:
+        f.write(cfg + head + body)
+    if os.path.exists("rntrack.log"):
+        os.unlink("rntrack.log")
+    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    res = subprocess.run([ARGS.rntrack, "-c", "rntrack.cfg"], env=env,
+                         capture_output=True, text=True, errors="replace")
+    log = ""
+    if os.path.exists("rntrack.log"):
+        with open("rntrack.log", errors="replace") as f:
+            log = f.read()
+    if ARGS.verbose:
+        print(log + res.stdout + res.stderr)
+    out = res.stdout + res.stderr
+    check("AddressSanitizer" not in out and "buffer overflow" not in out and
+          "double free" not in out, "no memory errors\n%s" % out[-3000:])
+    check(not os.path.exists("RNtrack.err"), "no crash report\n%s" %
+          (open("RNtrack.err").read() if os.path.exists("RNtrack.err")
+           else ""))
+    if rc == 0:
+        check(res.returncode == 0, "rntrack exit code %d\n%s%s" %
+              (res.returncode, log, out[-2000:]))
+    else:
+        check(res.returncode != 0, "rntrack exits with an error")
+    return log
+
+
+def scan(action, mask="* * * * * *", sd_head=""):
+    return 'ScanDir: "netmail"\n%sMask: %s\nAction: %s\n' % (sd_head, mask,
+                                                           action)
+
+
+def files(top="."):
+    """Relative names of all files under `top` except RNtrack's own."""
+    r = []
+    for root, _, names in os.walk(top):
+        for n in names:
+            p = os.path.relpath(os.path.join(root, n), top)
+            if not p.startswith("rntrack.") and not p.startswith("netmail" +
+                                                                   os.sep):
+                r.append(p)
+    return sorted(r)
+
+
+def files_in(d):
+    return sorted(os.path.relpath(os.path.join(r, n), d)
+                  for r, _, ns in os.walk(d) for n in ns)
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def lo_lines(path):
+    with open(path, "rb") as f:
+        return f.read().decode("latin-1").splitlines()
+
+
+def pkt_msgs(path):
+    return rp.pkt_parse(path)
+
+
+def pkt_password(path):
+    return read(path)[26:34]
+
+
+def attach_files(*names):
+    """Create files to attach (relative to the current directory)."""
+    for n in names:
+        os.makedirs(os.path.dirname(n) or ".", exist_ok=True)
+        with open(n, "w") as f:
+            f.write(n)
+
+
+def attach_msg(subj, *kludges, num=1):
+    msg_create("netmail", num, H_LOCAL | H_FILE, subj, *kludges)
+
+
+def long_dir(name):
+    """An absolute directory path longer than 1024 characters."""
+    d = os.path.join(os.getcwd(), *(["l" * 200] * 5), name)
+    os.makedirs(d, exist_ok=True)
+    check(len(d) > 1024, "path is long enough")
+    return d
+
+
+def subj(num=1):
+    return msg_read("netmail/%d.msg" % num)["subj"]
+
+
+# --------------------------------------------------------------------------
+# Packet names
+# --------------------------------------------------------------------------
+
+def check_route(outbound, head, addr, flavour, want):
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    run(scan("Route %s %s" % (flavour, addr)), head=head, outbound=outbound)
+    got = files_in(outbound)
+    check(got == [want], "%s %s: packet %s, got %s" % (addr, flavour, want,
+                                                       got))
+    m = pkt_msgs(os.path.join(outbound, want))
+    check(len(m) == 1 and m[0]["subj"] == b"hello", "message in the packet")
+    shutil.rmtree(outbound)
+
+
+def route_names(outbound):
+    for fl in FLAVOURS:
+        check_route(outbound, "", "2:5030/1", fl, "13a60001.%sut" %
+                    BSO_EXT[fl])
+    check_route(outbound, "", "2:5030/1.5", "Hold",
+                "13a60001.pnt/00000005.hut")
+    check_route(outbound, "", "2:5030/1.4660", "Crash",
+                "13a60001.pnt/00001234.cut")
+    for fl in FLAVOURS:
+        check_route(outbound, "UseASO\n", "2:5030/1.5", fl,
+                    "2.5030.1.5.%sut" % BSO_EXT[fl])
+        check_route(outbound, "UseBrake\n", "2:5030/1.5", fl,
+                    "fidonet.2.5030.1.5.%s.mail" % fl.lower())
+    check_route(outbound, 'UseBrake\nDomain: "testnet" 2:*/*.*\n',
+                "2:5030/1", "Hold", "testnet.2.5030.1.0.hold.mail")
+
+
+@test
+def route_packet_names(w):
+    """Route: BSO, ASO and The Brake! packet names for all flavours, points
+    and domains."""
+    route_names("out")
+
+
+@test
+def route_packet_names_long(w):
+    """Route: the same names under an outbound path longer than 1024
+    characters."""
+    route_names(long_dir("out"))
+
+
+def other_zone(outbound):
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    run(scan("Route Hold 1:100/2.5"), outbound=outbound)
+    want = outbound + ".001/00640002.pnt/00000005.hut"
+    check(os.path.exists(want), "packet in the zone directory, got %s" %
+          files_in(os.path.dirname(outbound)))
+
+
+@test
+def route_other_zone(w):
+    """Route: a packet for another zone goes to Outbound.zzz."""
+    other_zone(os.path.join(w, "out"))
+
+
+@test
+def route_other_zone_long(w):
+    """Route: Outbound.zzz under a long outbound path."""
+    other_zone(long_dir("out"))
+
+
+def append_and_password(outbound):
+    for n, s in ((1, "first"), (2, "second")):
+        msg_create("netmail", n, H_LOCAL, s)
+    run(scan("Route Hold 2:5030/1"), outbound=outbound,
+        head='Password: "SECRET" 2:5030/1\n')
+    pkt = os.path.join(outbound, "13a60001.hut")
+    check([m["subj"] for m in pkt_msgs(pkt)] == [b"first", b"second"],
+          "both messages in one packet")
+    check(pkt_password(pkt) == b"SECRET\0\0", "password in the packet "
+          "header, got %r" % pkt_password(pkt))
+    msg_create("netmail", 3, H_LOCAL, "third")
+    run(scan("Route Hold 2:5030/1"), outbound=outbound)
+    check([m["subj"] for m in pkt_msgs(pkt)] ==
+          [b"first", b"second", b"third"], "message appended to the packet")
+
+
+@test
+def route_append_and_password(w):
+    """Route: messages are appended to the existing packet; the password
+    for the link is written to the packet header."""
+    append_and_password("out")
+
+
+@test
+def route_append_and_password_long(w):
+    append_and_password(long_dir("out"))
+
+
+def busy(outbound, head, bsy, pkt):
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    os.makedirs(os.path.dirname(os.path.join(outbound, bsy)), exist_ok=True)
+    open(os.path.join(outbound, bsy), "w").close()
+    run(scan("Route Hold 2:5030/1.5"), head=head, outbound=outbound)
+    check(not os.path.exists(os.path.join(outbound, pkt)),
+          "busy node: no packet")
+    check(os.path.exists("netmail/1.msg"), "busy node: message kept")
+    check(os.path.exists(os.path.join(outbound, bsy)),
+          "foreign busy flag kept")
+    os.unlink(os.path.join(outbound, bsy))
+    run(scan("Route Hold 2:5030/1.5"), head=head, outbound=outbound)
+    check(files_in(outbound) == [pkt], "routed, own busy flag removed, got "
+          "%s" % files_in(outbound))
+
+
+def busy_all(outbound):
+    busy(outbound, "", "13a60001.pnt/00000005.bsy",
+         "13a60001.pnt/00000005.hut")
+    shutil.rmtree(outbound)
+    busy(outbound, "UseASO\n", "2.5030.1.5.bsy", "2.5030.1.5.hut")
+    shutil.rmtree(outbound)
+    busy(outbound, "UseBrake\n", "fidonet.2.5030.1.5.busy",
+         "fidonet.2.5030.1.5.hold.mail")
+
+
+@test
+def route_busy_flags(w):
+    """Route: a node with a busy flag (.bsy, The Brake! .busy) is skipped,
+    our own busy flag is removed after packing."""
+    busy_all("out")
+
+
+@test
+def route_busy_flags_long(w):
+    busy_all(long_dir("out"))
+
+
+@test
+def route_ignore_bsy(w):
+    """IgnoreBSY: the busy flag is neither checked nor created."""
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    os.makedirs("out")
+    open("out/13a60001.bsy", "w").close()
+    run(scan("Route Hold 2:5030/1"), head="IgnoreBSY\n")
+    check(files_in("out") == ["13a60001.bsy", "13a60001.hut"],
+          "routed in spite of the busy flag")
+
+
+# --------------------------------------------------------------------------
+# Poll
+# --------------------------------------------------------------------------
+
+def poll(outbound):
+    for head, name in (("", "13a60001.%slo"), ("UseASO\n", "2.5030.1.0.%slo"),
+                       ("UseBrake\n", "fidonet.2.5030.1.0.%s.list")):
+        for fl in FLAVOURS:
+            want = name % (fl.lower() if "%s.list" in name else BSO_EXT[fl])
+            msg_create("netmail", 1, H_LOCAL, "hello")
+            run(scan("Poll %s 2:5030/1" % fl), head=head, outbound=outbound)
+            check(files_in(outbound) == [want], "poll %s %s, got %s" %
+                  (head.strip(), fl, files_in(outbound)))
+            check(read(os.path.join(outbound, want)) == b"",
+                  "poll file is empty")
+            shutil.rmtree(outbound)
+    os.makedirs(outbound)
+    with open(os.path.join(outbound, "13a60001.clo"), "w") as f:
+        f.write("/some/file\n")
+    run(scan("Poll Crash 2:5030/1"), outbound=outbound)
+    check(read(os.path.join(outbound, "13a60001.clo")) == b"/some/file\n",
+          "existing ?LO is not changed")
+
+
+@test
+def poll_names(w):
+    """Poll: an empty ?LO (The Brake! .list) is created for every outbound
+    style and flavour, no busy flag is left; an existing ?LO is kept."""
+    poll("out")
+
+
+@test
+def poll_names_long(w):
+    poll(long_dir("out"))
+
+
+# --------------------------------------------------------------------------
+# File attaches in ?LO
+# --------------------------------------------------------------------------
+
+@test
+def attach_lo_entries(w):
+    """Route of a file attach: the files are written to ?LO with '#' for
+    TFS and '^' for KFS; entries already in the ?LO are kept."""
+    attach_files("files/a.zip", "files/b.zip")
+    os.makedirs("out")
+    with open("out/13a60001.hlo", "w") as f:
+        f.write("/old/entry\n")
+    attach_msg("files/a.zip files/b.zip")
+    run(scan("Route Hold 2:5030/1"))
+    check(lo_lines("out/13a60001.hlo") ==
+          ["/old/entry", "files/a.zip", "files/b.zip"], "?LO entries, got %r"
+          % lo_lines("out/13a60001.hlo"))
+    check(len(pkt_msgs("out/13a60001.hut")) == 1, "message packed")
+    for kl, pref in (("FLAGS TFS", "#"), ("FLAGS KFS", "^")):
+        shutil.rmtree("out")
+        attach_msg("files/a.zip", kl)
+        run(scan("Route Hold 2:5030/1"))
+        check(lo_lines("out/13a60001.hlo") == [pref + "files/a.zip"],
+              "%s: ?LO entry, got %r" % (kl, lo_lines("out/13a60001.hlo")))
+
+
+def long_lo_entry(outbound):
+    d = long_dir("files")
+    name = os.path.join(d, "a.zip")
+    attach_files(name)
+    os.makedirs(outbound, exist_ok=True)
+    lo = os.path.join(outbound, "13a60001.hlo")
+    with open(lo, "w") as f:
+        f.write(name + "\n")
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    run(scan("Route Hold 2:5030/1"), outbound=outbound)
+    check(lo_lines(lo) == [name], "long ?LO entry is kept as one line")
+
+
+@test
+def attach_lo_long_entry(w):
+    """A ?LO entry longer than 1024 characters is read and written back as
+    one line."""
+    long_lo_entry("out")
+
+
+def apkt(apktdir, outbound):
+    attach_files("files/a.zip")
+    os.makedirs(apktdir, exist_ok=True)
+    attach_msg("files/a.zip")
+    run(scan("Route Hold 2:5030/1"), head='APktDir: "%s"\n' % apktdir,
+        outbound=outbound)
+    pkts = files_in(apktdir)
+    check(len(pkts) == 1 and pkts[0].endswith(".pkt"), "one APKT, got %s" %
+          pkts)
+    check(lo_lines(os.path.join(outbound, "13a60001.hlo")) ==
+          ["files/a.zip", "^" + os.path.join(apktdir, pkts[0])],
+          "?LO has the file and the APKT")
+    check(not os.path.exists(os.path.join(outbound, "13a60001.hut")),
+          "no ?UT")
+    return os.path.join(apktdir, pkts[0])
+
+
+@test
+def attach_apkt(w):
+    """APktDir: a file attach is packed into its own packet in APktDir, the
+    packet is written to ?LO after the files."""
+    apkt("apkt", "out")
+
+
+@test
+def attach_apkt_long(w):
+    apkt(long_dir("apkt"), long_dir("out"))
+
+
+def file_inbound(inb, sd):
+    attach_files(os.path.join(inb, "a.zip"), os.path.join(inb, "b.zip"))
+    attach_msg("a.zip b.zip")
+    head = "" if sd else 'FileInbound: "%s"\n' % inb
+    sd_head = 'FileInbound: "%s"\n' % inb if sd else ""
+    run(scan("Route Hold 2:5030/1", sd_head=sd_head), head=head)
+    sep = "" if inb.endswith("/") else "/"
+    check(lo_lines("out/13a60001.hlo") ==
+          [inb + sep + "a.zip", inb + sep + "b.zip"],
+          "files are taken from the file inbound, got %r" %
+          lo_lines("out/13a60001.hlo"))
+
+
+@test
+def attach_file_inbound(w):
+    """FileInbound: files without a path are looked for in FileInbound."""
+    file_inbound("inb", False)
+
+
+@test
+def attach_file_inbound_scandir(w):
+    """FileInbound in a ScanDir without a global one (crashed before), with
+    and without the trailing delimiter."""
+    file_inbound("inb", True)
+    shutil.rmtree("out")
+    file_inbound("inb2/", True)
+
+
+@test
+def attach_file_inbound_long(w):
+    file_inbound(long_dir("inb"), False)
+    shutil.rmtree("out")
+    file_inbound(long_dir("inb2"), True)
+
+
+@test
+def attach_ignore_path(w):
+    """IgnoreAttachPath: the path in the subject is replaced with
+    FileInbound."""
+    attach_files("inb/a.zip")
+    attach_msg("/x/y/a.zip")
+    run(scan("Route Hold 2:5030/1"),
+        head='FileInbound: "inb"\nIgnoreAttachPath\n')
+    check(lo_lines("out/13a60001.hlo") == ["inb/a.zip"], "?LO entry, got %r"
+          % lo_lines("out/13a60001.hlo"))
+
+
+# --------------------------------------------------------------------------
+# File boxes
+# --------------------------------------------------------------------------
+
+FBOX_NAMES = {
+    ("Long", "Hold"): "2.5030.1.5",
+    ("Long", "Normal"): "2.5030.1.5",
+    ("Tmlong", "Hold"): "2.5030.1.5.h",
+    ("Tmlong", "Normal"): "2.5030.1.5",
+    ("Tmshort", "Hold"): "024t6001.05h",
+    ("Tmshort", "Normal"): "024t6001.05",
+}
+
+
+def fbox_names(fbox):
+    os.makedirs(fbox, exist_ok=True)
+    cases = dict(FBOX_NAMES)
+    for fl in FLAVOURS:
+        cases[("Brake", fl)] = "fidonet.2.5030.1.5." + fl.lower()
+    for (t, fl), box in sorted(cases.items()):
+        msg_create("netmail", 1, H_LOCAL, "hello")
+        run(scan("RouteFilebox %s 2:5030/1.5" % fl),
+            head='FileBoxDir: "%s"\nFileBoxType: %s\n' % (fbox, t))
+        got = files_in(fbox)
+        check(len(got) == 1 and got[0].startswith(box + "/") and
+              got[0].endswith(".pkt"), "%s %s: box %s, got %s" %
+              (t, fl, box, got))
+        check(pkt_msgs(os.path.join(fbox, got[0]))[0]["subj"] == b"hello",
+              "message in the box")
+        shutil.rmtree(fbox)
+        os.makedirs(fbox)
+
+
+@test
+def fbox_route_names(w):
+    """RouteFilebox: box names for all box types and flavours."""
+    fbox_names("fbox")
+
+
+@test
+def fbox_route_names_long(w):
+    fbox_names(long_dir("fbox"))
+
+
+@test
+def fbox_personal(w):
+    """FileBox: a personal box for the address is used instead of
+    FileBoxDir."""
+    os.makedirs("fbox")
+    os.makedirs("mybox")
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    run(scan("RouteFilebox Hold 2:5030/1.5"),
+        head='FileBoxDir: "fbox"\nFileBox: "mybox" 2:5030/1.5\n')
+    check(files_in("fbox") == [] and len(files_in("mybox")) == 1,
+          "packet in the personal box")
+
+
+def fbox_attach(fbox, action, moved):
+    os.makedirs(fbox, exist_ok=True)
+    attach_files("files/a.zip", "files/b.zip")
+    attach_msg("files/a.zip files/b.zip")
+    log = run(scan(action), head='FileBoxDir: "%s"\n' % fbox)
+    box = os.path.join(fbox, "2.5030.1.0")
+    got = files_in(box)
+    check("a.zip" in got and "b.zip" in got, "files in the box, got %s" % got)
+    check(os.path.exists("files/a.zip") != moved, "source files %s" %
+          ("moved" if moved else "kept"))
+    want = [os.path.join(box, "a.zip"), os.path.join(box, "b.zip")]
+    lo = lo_lines("out/13a60001.hlo")
+    check(lo[:2] == want, "?LO entries point to the box, got %r" % lo)
+    return box, lo, log
+
+
+def fbox_attach_all(fbox):
+    box, lo, _ = fbox_attach(fbox, "RouteFilebox Hold 2:5030/1", False)
+    pkts = [f for f in files_in(box) if f.endswith(".pkt")]
+    check(len(pkts) == 1 and lo[2:] == ["^" + os.path.join(box, pkts[0])],
+          "the packet is in the box and in ?LO, got %r" % lo)
+    for d in ("out", fbox, "files"):
+        shutil.rmtree(d)
+    fbox_attach(fbox, "CopyAttachFilebox Hold 2:5030/1", False)
+    check(subj() == "files/a.zip files/b.zip", "subject is not changed")
+    for d in ("out", fbox, "files"):
+        shutil.rmtree(d)
+    box, _, _ = fbox_attach(fbox, "MoveAttachFilebox Hold 2:5030/1", True)
+    check(subj() == "%s/a.zip %s/b.zip" % (box, box) or len(box) * 2 > 71,
+          "subject has the new path, got %r" % subj())
+
+
+@test
+def fbox_attach_actions(w):
+    """RouteFilebox, CopyAttachFilebox, MoveAttachFilebox of a file
+    attach: the files go to the box and to ?LO; MoveAttachFilebox writes
+    the new path to the subject."""
+    fbox_attach_all("fbox")
+
+
+@test
+def fbox_attach_actions_long(w):
+    """The same with a FileBoxDir path longer than 1024 characters (the new
+    subject does not fit, so it is not changed)."""
+    fbox = long_dir("fbox")
+    fbox_attach(fbox, "RouteFilebox Hold 2:5030/1", False)
+    for d in ("out", fbox, "files"):
+        shutil.rmtree(d)
+    fbox_attach(fbox, "CopyAttachFilebox Hold 2:5030/1", False)
+    for d in ("out", fbox, "files"):
+        shutil.rmtree(d)
+    _, _, log = fbox_attach(fbox, "MoveAttachFilebox Hold 2:5030/1", True)
+    check(subj() == "files/a.zip files/b.zip", "subject is not changed")
+    check("too long" in log, "error about the subject in the log")
+
+
+@test
+def fbox_use_fileboxes(w):
+    """UseFileBoxes: Route puts a file attach and its message into the
+    file box."""
+    os.makedirs("fbox")
+    attach_files("files/a.zip")
+    attach_msg("files/a.zip")
+    run(scan("Route Hold 2:5030/1"),
+        head='FileBoxDir: "fbox"\nUseFileBoxes\n')
+    got = files_in("fbox/2.5030.1.0")
+    check("a.zip" in got and len([f for f in got if f.endswith(".pkt")]) ==
+          1, "file and packet in the box, got %s" % got)
+
+
+# --------------------------------------------------------------------------
+# Attach actions
+# --------------------------------------------------------------------------
+
+@test
+def change_path(w):
+    """ChangePath: the path of the files in the subject is replaced; ""
+    removes it."""
+    attach_msg("files/a.zip files/b.zip")
+    run(scan('ChangePath "/new/dir"'))
+    check(subj() == "/new/dir/a.zip /new/dir/b.zip", "new path, got %r" %
+          subj())
+    run(scan('ChangePath ""'))
+    check(subj() == "a.zip b.zip", "path removed, got %r" % subj())
+
+
+@test
+def change_path_too_long(w):
+    """ChangePath: when the new subject does not fit into 71 characters an
+    error is logged and the subject is not changed (it was cut)."""
+    attach_msg("files/a.zip files/b.zip")
+    log = run(scan('ChangePath "/a/very/long/path/to/some/directory"'))
+    check(subj() == "files/a.zip files/b.zip", "subject is not changed, got "
+          "%r" % subj())
+    check("too long" in log, "error in the log")
+
+
+@test
+def change_path_long_dir(w):
+    """ChangePath with a directory longer than the subject field."""
+    attach_msg("files/a.zip")
+    log = run(scan('ChangePath "/%s"' % ("x" * 70)))
+    check(subj() == "files/a.zip", "subject is not changed")
+    check("too long" in log, "error in the log")
+
+
+@test
+def to_lower_upper_path(w):
+    """ToLowerPath, ToUpperPath change the case of ASCII letters only; bytes
+    with the high bit set are kept."""
+    name = b"Files/A\x80b\xe0.ZIP"
+    msg_create("netmail", 1, H_LOCAL | H_FILE, name.decode("latin-1"))
+    run(scan("ToLowerPath"))
+    raw = rp.msg_raw_fields("netmail/1.msg")["subj"].split(b"\0")[0]
+    check(raw == b"files/a\x80b\xe0.zip", "lower case, got %r" % raw)
+    run(scan("ToUpperPath"))
+    raw = rp.msg_raw_fields("netmail/1.msg")["subj"].split(b"\0")[0]
+    check(raw == b"FILES/A\x80B\xe0.ZIP", "upper case, got %r" % raw)
+
+
+def move_copy(dest, action, moved):
+    attach_files("files/a.zip", "files/b.zip")
+    os.makedirs(dest, exist_ok=True)
+    attach_msg("files/a.zip files/b.zip")
+    log = run(scan('%s "%s"' % (action, dest)))
+    check(files_in(dest) == ["a.zip", "b.zip"], "files in %s" % dest)
+    check(os.path.exists("files/a.zip") != moved, "source files %s" %
+          ("moved" if moved else "kept"))
+    return log
+
+
+@test
+def move_copy_attach(w):
+    """MoveAttach moves the files and writes the new path to the subject;
+    CopyAttach copies them and keeps the subject."""
+    move_copy("copied", "CopyAttach", False)
+    check(subj() == "files/a.zip files/b.zip", "subject is not changed")
+    shutil.rmtree("files")
+    move_copy("moved", "MoveAttach", True)
+    check(subj() == "moved/a.zip moved/b.zip", "subject has the new path, "
+          "got %r" % subj())
+
+
+@test
+def move_copy_attach_max_dir(w):
+    """MoveAttach to a directory of the maximum length allowed in the config
+    (72 characters): the files are moved; the new subject does not fit, so
+    it is not changed and an error is logged."""
+    d = os.path.join(w, "d" * (71 - len(w)))
+    log = move_copy(d, "MoveAttach", True)
+    check(subj() == "files/a.zip files/b.zip", "subject is not changed")
+    check("too long" in log, "error in the log")
+
+
+@test
+def delete_attach(w):
+    """DeleteAttach removes the files, the message is kept."""
+    attach_files("files/a.zip", "files/b.zip")
+    attach_msg("files/a.zip files/b.zip")
+    run(scan("DeleteAttach"))
+    check(files_in("files") == [], "files removed")
+    check(subj() == "files/a.zip files/b.zip", "message kept")
+
+
+# --------------------------------------------------------------------------
+# Bad packets
+# --------------------------------------------------------------------------
+
+def bad_packets(bad):
+    os.makedirs("pktin", exist_ok=True)
+    os.makedirs(bad, exist_ok=True)
+    rp.pkt_write("pktin/1.pkt", [rp.pkt_msg("first")], tail=b"\x01")
+    run('ScanDir: "#pktin"\nMask: * * * * * *\nAction: Copy "netmail"\n',
+        head='BadPackets: Move "%s"\n' % bad)
+    got = files_in(bad)
+    check(len(got) == 1 and got[0].endswith(".pkt") and len(got[0]) == 12,
+          "bad packet moved, got %s" % got)
+    check(not os.path.exists("pktin/1.pkt"), "packet removed from inbound")
+
+
+@test
+def bad_packets_move(w):
+    """BadPackets Move: a bad packet is moved to the directory under a new
+    unique name."""
+    bad_packets("bad")
+
+
+@test
+def bad_packets_move_long(w):
+    bad_packets(long_dir("bad"))
+
+
+# --------------------------------------------------------------------------
+# Unpacking the outbound
+# --------------------------------------------------------------------------
+
+def unpack_run(head="", outbound="out"):
+    return run('ScanDir: "netmail" Unpack\nMask: * * * * "nomatch" *\n'
+               'Action: Ignore\n', head=head, outbound=outbound)
+
+
+def route_all(routes, head="", outbound="out"):
+    cfg = ""
+    for i, addr in enumerate(routes, 1):
+        msg_create("netmail", i, H_LOCAL, "m%d" % i)
+        cfg += 'Mask: * * * * "m%d" *\nAction: Route Hold %s\n' % (i, addr)
+    run('ScanDir: "netmail"\n' + cfg, head=head, outbound=outbound)
+    check(rp.netmail() == [], "all messages routed")
+
+
+def unpack_bso(outbound):
+    route_all(["2:5030/1", "2:5030/1.5", "1:100/2"], outbound=outbound)
+    unpack_run(outbound=outbound)
+    check(sorted(m["subj"] for m in rp.netmail()) == ["m1", "m2", "m3"],
+          "all messages unpacked, got %r" %
+          [m["subj"] for m in rp.netmail()])
+    check(files_in(outbound) == [] and
+          files_in(outbound + ".001") == [], "packets removed, got %s %s" %
+          (files_in(outbound), files_in(outbound + ".001")))
+
+
+@test
+def unpack_outbound(w):
+    """Unpack: messages from ?UT of the outbound, its point directories and
+    the directories of other zones are put back to the base."""
+    unpack_bso(os.path.join(w, "out"))
+
+
+@test
+def unpack_outbound_relative(w):
+    """Unpack with a relative Outbound path: other zones are unpacked too."""
+    unpack_bso("out")
+
+
+@test
+def unpack_outbound_long(w):
+    unpack_bso(long_dir("out"))
+
+
+def check_unpack_attach(apktdir, outbound):
+    attach_files("files/a.zip")
+    attach_msg("files/a.zip")
+    head = 'APktDir: "%s"\n' % apktdir if apktdir else ""
+    if apktdir:
+        os.makedirs(apktdir, exist_ok=True)
+    run(scan("Route Hold 2:5030/1"), head=head, outbound=outbound)
+    unpack_run(head=head, outbound=outbound)
+    check([m["subj"] for m in rp.netmail()] == ["files/a.zip"],
+          "attach unpacked, got %r" % [m["subj"] for m in rp.netmail()])
+    if apktdir:
+        check(files_in(apktdir) == [], "APKT removed")
+        lo = os.path.join(outbound, "13a60001.hlo")
+        check(not os.path.exists(lo) or "^" not in read(lo).decode(),
+              "APKT removed from ?LO")
+
+
+@test
+def unpack_attach(w):
+    """Unpack of a file attach in ?UT and in APktDir (APKTs were never
+    unpacked)."""
+    check_unpack_attach(None, "out")
+    for d in ("out", "files"):
+        shutil.rmtree(d)
+    check_unpack_attach("apkt", "out")
+
+
+@test
+def unpack_attach_long(w):
+    check_unpack_attach(long_dir("apkt"), long_dir("out"))
+
+
+@test
+def unpack_aso(w):
+    """Unpack of an ASO outbound."""
+    route_all(["2:5030/1", "2:5030/1.5"], head="UseASO\n")
+    unpack_run(head="UseASO\n")
+    check(sorted(m["subj"] for m in rp.netmail()) == ["m1", "m2"],
+          "all messages unpacked")
+
+
+# --------------------------------------------------------------------------
+# Kludges and templates
+# --------------------------------------------------------------------------
+
+@test
+def add_kludge(w):
+    """AddKludge adds the kludge with the name and the value."""
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    run(scan('AddKludge "XKLUDGE" "value 1"\nAction: Rewrite * * * * * *'))
+    check("XKLUDGE value 1" in msg_read("netmail/1.msg")["ctrl"],
+          "kludge added, got %r" % msg_read("netmail/1.msg")["ctrl"])
+
+
+@test
+def add_kludge_long(w):
+    """AddKludge with a name and a value of the maximum config length."""
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    name, value = "N" * 600, "V" * 2000
+    run(scan('AddKludge "%s" "%s"\nAction: Rewrite * * * * * *' %
+             (name, value)))
+    ctrl = msg_read("netmail/1.msg")["ctrl"]
+    check(any(k.startswith(name) and k.endswith(value) for k in ctrl),
+          "long kludge added")
+
+
+@test
+def add_note(w):
+    """AddNote prepends the template to the message text."""
+    with open("note.tpl", "w") as f:
+        f.write("Note line\n")
+    msg_create("netmail", 1, H_LOCAL, "hello")
+    run(scan('AddNote "note.tpl"'))
+    body = read("netmail/1.msg")[190:].split(b"\0")[0]
+    check(b"Note line\r" in body and b"Test message body." in body and
+          body.index(b"Note line") < body.index(b"Test message body."),
+          "note prepended, got %r" % body)
+
+
+# --------------------------------------------------------------------------
+
+def main():
+    global ARGS
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--rntrack", required=True)
+    ap.add_argument("--msgtool", required=True)
+    ap.add_argument("-k", default="")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--keep", action="store_true")
+    ARGS = ap.parse_args()
+    ARGS.rntrack = os.path.abspath(ARGS.rntrack)
+    ARGS.msgtool = os.path.abspath(ARGS.msgtool)
+    rt.ARGS = ARGS
+    rp.ARGS = ARGS
+
+    failed = 0
+    cwd = os.getcwd()
+    for t in TESTS:
+        if ARGS.k not in t.__name__:
+            continue
+        w = tempfile.mkdtemp(prefix="rnt-")
+        os.chdir(w)
+        try:
+            t(w)
+            print("PASS  %s" % t.__name__)
+            ok = True
+        except TestFailure as e:
+            print("FAIL  %s: %s" % (t.__name__, e))
+            ok = False
+        except Exception as e:
+            print("ERROR %s: %r" % (t.__name__, e))
+            ok = False
+        finally:
+            os.chdir(cwd)
+        if ok or not ARGS.keep:
+            shutil.rmtree(w, ignore_errors=True)
+        else:
+            print("      kept in %s" % w)
+        failed += 0 if ok else 1
+
+    print("%d failed" % failed)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

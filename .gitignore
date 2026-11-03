@@ -2,3 +2,5 @@
 result/
 Msg.txt
 .claude/
+tests/build/
+tests/__pycache__/
