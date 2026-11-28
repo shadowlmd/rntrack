@@ -4,6 +4,13 @@
 ! - Bug fixed
 # - Added feature or changes
 
+2.4.1 2026-11-28 (tag "v2.4.1")
+-------------------------------
+! JAM: do not convert MSGCPT to JMSG_CONFIRMREQ and back (backport from husky)
+# JAM: speed up deletion of many messages (backport from husky)
+! fix empty flags in @MsgHeader and @MsgAttr in templates
+! fix buffer overflow when a Squish base with a long name is created
+
 2.4.0 2026-11-03 (tag "v2.4.0")
 -------------------------------
 ! fix Dir flag set spuriously on rewritten messages (native Direct attribute
