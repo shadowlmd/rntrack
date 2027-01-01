@@ -160,7 +160,7 @@ void DestroyFilebox(void)
 
 char * MakeFileboxName(FA & f, PKTMode m)
 {
-    static char Buff[BUFF_SIZE];
+    static char Buff[PATH_BUFF_SIZE];
     char * tmt;
 
     Buff[0] = '\0';
@@ -265,7 +265,7 @@ char * MakeFileboxName(FA & f, PKTMode m)
 
 int SetFileBoxDir(char * tmt)
 {
-    char Buf[BUFF_SIZE];
+    char Buf[PATH_BUFF_SIZE];
 
     if(strlen(tmt) == 0)
     {

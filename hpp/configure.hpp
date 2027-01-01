@@ -48,6 +48,7 @@ int SetUseASO(void);
 int SetUseBrake(void);
 int SetAgeFromVia(void);
 int SetSoftCheckInNodelists(void);
+int CheckCommand(const char * Cmd);
 int SetAPktDir(char * tmt);
 int SetCheckPoints(CheckPointsT pmode);
 int SetNodelistPath(char * tmt);

@@ -60,16 +60,17 @@
 #endif
 
 // --------------------------------------------------------------------
-static char NewPath[BUFF_SIZE];
+static char NewPath[PATH_BUFF_SIZE];
 static char NewSubj[73];
+static char LoMark;
 static int AttSize;
-static char FboxPath[BUFF_SIZE];
+static char FboxPath[PATH_BUFF_SIZE];
 // --------------------------------------------------------------------
 
 static char * BaseName(char * name)
 {
-    static char Buff[BUFF_SIZE];
-    char Buff1[BUFF_SIZE];
+    static char Buff[PATH_BUFF_SIZE];
+    char Buff1[PATH_BUFF_SIZE];
     char * tmt;
 
     Buff[0] = '\0';
@@ -105,7 +106,7 @@ static char * BaseName(char * name)
 
 static char * FullName(char * name)
 {
-    static char Buff[BUFF_SIZE];
+    static char Buff[PATH_BUFF_SIZE];
 
     if(FileInbound != NULL)
     {
@@ -186,7 +187,7 @@ int _AttToSize(char * Buff)
 
 int _AddToLo(char * Buff)
 {
-    char tmt[BUFF_SIZE];
+    char tmt[PATH_BUFF_SIZE];
 
     tmt[0] = NewPath[0];
     tmt[1] = '\0';
@@ -199,7 +200,7 @@ int _AddToLo(char * Buff)
 
 int _AddToFboxLo(char * Buff)
 {
-    char tmt[BUFF_SIZE];
+    char tmt[PATH_BUFF_SIZE];
 
     tmt[0] = NewPath[0];
     tmt[1] = '\0';
@@ -224,30 +225,73 @@ int _AddToFboxLo(char * Buff)
     return TRUE;
 }
 
-int _DelFromLo(char * Buff)
+// Takes the file from ?LO and adds to the new subject a name with which RNtrack
+// finds it: the same one if possible.
+int _TakeFromLo(char * Buff)
 {
-    DelFromLo(FullName(Buff));
+    char Name[PATH_BUFF_SIZE];
+    char * Path;
+
+    RSTRLCPY(Name, Buff, BUFF_SIZE);
+    Path = TakeFromLo(FullName(Buff));
+
+    if(Path != NULL)
+    {
+        if(*Path == '^' || *Path == '#')
+        {
+            LoMark = *Path++;
+        }
+
+        if(stricmp(FullName(Name), Path) != 0)
+        {
+            RSTRLCPY(Name, BaseName(Path), BUFF_SIZE);
+        }
+
+        if(stricmp(FullName(Name), Path) != 0)
+        {
+            RSTRLCPY(Name, Path, BUFF_SIZE);
+        }
+    }
+
+    if(strlen(NewSubj) + strlen(Name) + 1 > 72)
+    {
+        Log.Level(LOGE) << "   Path '" << Name << "' does not fit into the "
+                        "subject, the message is not unpacked." << EOL;
+        return FALSE;
+    }
+
+    strcat(NewSubj, Name);
+    strcat(NewSubj, " ");
     return TRUE;
-}
+} // _TakeFromLo
 
 int _ChangePath(char * Buff)
 {
-    RSTRLCAT(NewSubj, NewPath, 72);
-    RSTRLCAT(NewSubj, BaseName(Buff), 72);
-    RSTRLCAT(NewSubj, " ", 72);
+    char * Name;
+
+    Name = BaseName(Buff);
+
+    // The subject is up to 71 characters, the last space is removed
+    if(strlen(NewSubj) + strlen(NewPath) + strlen(Name) + 1 > 72)
+    {
+        Log.Level(LOGE) << "New subject is too long, the path is not changed "
+                        "to '" << NewPath << "'." << EOL;
+        return FALSE;
+    }
+
+    strcat(NewSubj, NewPath);
+    strcat(NewSubj, Name);
+    strcat(NewSubj, " ");
     return TRUE;
 }
 
 int _ToLowerPath(char * Buff)
 {
-    char Buff1[BUFF_SIZE];
+    char Buff1[PATH_BUFF_SIZE];
 
     RSTRLCPY(Buff1, Buff, BUFF_SIZE);
 
-    for(unsigned int i = 0; i < strlen(Buff1); i++)
-    {
-        Buff1[i] = tolower(Buff1[i]);
-    }
+    nls_strlwr(Buff1);
     RSTRLCAT(NewSubj, Buff1, 72);
     RSTRLCAT(NewSubj, " ", 72);
     return TRUE;
@@ -255,14 +299,11 @@ int _ToLowerPath(char * Buff)
 
 int _ToUpperPath(char * Buff)
 {
-    char Buff1[BUFF_SIZE];
+    char Buff1[PATH_BUFF_SIZE];
 
     RSTRLCPY(Buff1, Buff, BUFF_SIZE);
 
-    for(unsigned int i = 0; i < strlen(Buff1); i++)
-    {
-        Buff1[i] = toupper(Buff1[i]);
-    }
+    nls_strupr(Buff1);
     RSTRLCAT(NewSubj, Buff1, 72);
     RSTRLCAT(NewSubj, " ", 72);
     return TRUE;
@@ -327,13 +368,13 @@ int _AttachExists(char * Buff)
     if(SkipHiddenFiles)
     {
         struct _finddata_t fd;
-        int h = (int)_findfirst(tmt, &fd);
+        intptr_t h = _findfirst(tmt, &fd);
 
         if(h != -1)
         {
             _findclose(h);
 
-            if(!strcmp(fd.name, tmt) && (fd.attrib | _A_HIDDEN))
+            if(fd.attrib & _A_HIDDEN)
             {
                 return FALSE;
             }
@@ -345,9 +386,8 @@ int _AttachExists(char * Buff)
     if(SkipHiddenFiles)
     {
         unsigned int attrs;
-        _dos_getfileattr(tmt, &attrs);
 
-        if(attrs | _A_HIDDEN)
+        if(_dos_getfileattr(tmt, &attrs) == 0 && (attrs & _A_HIDDEN))
         {
             return FALSE;
         }
@@ -367,7 +407,7 @@ int _AttachExists(char * Buff)
 int _MoveAttach(char * Buff)
 {
     char * tmt;
-    char B[BUFF_SIZE];
+    char B[PATH_BUFF_SIZE];
 
     tmt = FullName(Buff);
 #ifdef __NT__
@@ -411,7 +451,7 @@ int _MoveAttach(char * Buff)
 int _CopyAttach(char * Buff)
 {
     char * tmt;
-    char B[BUFF_SIZE];
+    char B[PATH_BUFF_SIZE];
 
     tmt = FullName(Buff);
 #ifdef __NT__
@@ -570,9 +610,29 @@ int AddFboxAttachToLo(cMSG & m, char * path)
     return ForAllFiles(&_AddToFboxLo, m);
 }
 
-int DelAttachFromLo(cMSG & m)
+// Takes the files of the unpacked message from ?LO. Changes the subject if
+// RNtrack would not find them by it, and sets KFS and TFS as ?LO says. Returns
+// FALSE if the new subject is too long.
+int TakeAttachFromLo(cMSG & m)
 {
-    return ForAllFiles(&_DelFromLo, m);
+    if(m._Subject[strspn(m._Subject, " ")] == '\0')
+    {
+        return TRUE;    // No files
+    }
+
+    memset(NewSubj, 0, 73);
+    LoMark = '\0';
+
+    if(!ForAllFiles(&_TakeFromLo, m))
+    {
+        return FALSE;
+    }
+
+    NewSubj[strlen(NewSubj) - 1] = '\0';
+    strcpy(m._Subject, NewSubj);
+    m.fKFS = LoMark == '^';
+    m.fTFS = LoMark == '#';
+    return TRUE;
 }
 
 int DeleteAttach(cMSG & m)
@@ -582,8 +642,6 @@ int DeleteAttach(cMSG & m)
 
 int ChangePath(cMSG & m, char * Path)
 {
-    int rc;
-
     RSTRLCPY(NewPath, Path, BUFF_SIZE);
     memset(NewSubj, 0, 73);
 
@@ -592,9 +650,7 @@ int ChangePath(cMSG & m, char * Path)
         RSTRLCAT(NewPath, PATHDELIMS, BUFF_SIZE);
     }
 
-    rc = ForAllFiles(&_ChangePath, m);
-
-    if(!rc)
+    if(!ForAllFiles(&_ChangePath, m))
     {
         return FALSE;
     }
@@ -604,13 +660,7 @@ int ChangePath(cMSG & m, char * Path)
         NewSubj[strlen(NewSubj) - 1] = '\0';
     }
 
-    if(strlen(NewSubj) > 71)
-    {
-        Log.Level(LOGE) << "New subject too long. '" << NewSubj << "'" << EOL;
-        return FALSE;
-    }
-
-    RSTRLCPY(m._Subject, NewSubj, 72);
+    strcpy(m._Subject, NewSubj);
     return TRUE;
 } // ChangePath
 
@@ -688,29 +738,10 @@ int MoveAttach(cMSG & m, char * Path)
     int rc;
 
     RSTRLCPY(NewPath, Path, BUFF_SIZE);
-    memset(NewSubj, 0, 73);
 
     if(strlen(NewPath) != 0 && NewPath[strlen(NewPath) - 1] != PATHDELIMC)
     {
         RSTRLCAT(NewPath, PATHDELIMS, BUFF_SIZE);
-    }
-
-    rc = ForAllFiles(&_ChangePath, m);
-
-    if(!rc)
-    {
-        return FALSE;
-    }
-
-    if(NewSubj[0] != '\0')
-    {
-        NewSubj[strlen(NewSubj) - 1] = '\0';
-    }
-
-    if(strlen(NewSubj) > 71)
-    {
-        Log.Level(LOGE) << "New subject too long. '" << NewSubj << "'" << EOL;
-        return FALSE;
     }
 
     rc = ForAllFiles(&_MoveAttach, m);
@@ -720,7 +751,6 @@ int MoveAttach(cMSG & m, char * Path)
         return FALSE;
     }
 
-//   strncpy(m._Subject,NewSubj,72);
     return TRUE;
 } // MoveAttach
 
@@ -806,7 +836,7 @@ int SetFileInbound(char * tmt)
         CheckMem(sd->_FileInbound);
         RSTRLCPY(sd->_FileInbound, tmt, size);
 
-        if(FileInbound[strlen(sd->_FileInbound) - 1] != PATHDELIMC)
+        if(sd->_FileInbound[strlen(sd->_FileInbound) - 1] != PATHDELIMC)
         {
             RSTRLCAT(sd->_FileInbound, PATHDELIMS, size);
         }

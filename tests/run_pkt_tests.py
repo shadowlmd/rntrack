@@ -15,7 +15,6 @@ import argparse
 import os
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 
@@ -110,10 +109,7 @@ def run(scandirs, bad_messages="Skip", rc=0):
         cfg += "BadMessages: %s\n" % bad_messages
     with open("rntrack.cfg", "w") as f:
         f.write(cfg + scandirs)
-    # smapi leaks memory when reading JAM; that is not what is tested here
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
-    res = subprocess.run([ARGS.rntrack, "-c", "rntrack.cfg"], env=env,
-                         capture_output=True, text=True, errors="replace")
+    res = rt.launch()
     log = ""
     if os.path.exists("rntrack.log"):
         with open("rntrack.log", errors="replace") as f:
@@ -286,6 +282,136 @@ def pkt_move_all(w):
     check(len(netmail()) == 2, "two messages moved")
 
 
+# ---- Recode action and its char map table --------------------------------
+
+def recode_run(table, rc=0):
+    with open("table.txt", "w") as f:
+        f.write(table)
+    return run('ScanDir: "netmail"\nMask: * * * * * *\n'
+               'Action: Recode "table.txt"\n', rc=rc)
+
+
+@test
+def recode_message(w):
+    """Recode converts the names, the subject and the text (regression)."""
+    msg_create("netmail", 1, 0x0100, "ABC")
+    recode_run("65 97\n84 116\n")
+    raw = msg_raw_fields("netmail/1.msg")
+    check(raw["subj"].split(b"\0")[0] == b"aBC", "subject recoded, got %r" %
+          raw["subj"].split(b"\0")[0])
+    check(raw["from"].split(b"\0")[0] == b"tester", "from recoded")
+    check(raw["to"].split(b"\0")[0] == b"tester", "to recoded")
+    with open("netmail/1.msg", "rb") as f:
+        check(b"test message body." in f.read(), "text recoded")
+    check_terminated("netmail/1.msg")
+
+
+@test
+def recode_full_length_subject(w):
+    """A subject of the full field length (71 characters) is recoded and
+    keeps its terminating zero."""
+    msg_create("netmail", 1, 0x0100, "A" * 71)
+    recode_run("65 97\n")
+    raw = msg_raw_fields("netmail/1.msg")
+    check(raw["subj"] == b"a" * 71 + b"\0", "subject recoded, got %r" %
+          raw["subj"])
+
+
+@test
+def recode_table_bad_values(w):
+    """Char codes outside 0..255 in the char map table are a config error:
+    a negative code is not used as an index before the table, a too big one
+    is not truncated."""
+    for line in ("-1 65", "-200 65", "4294967295 65", "4294967296 65",
+                 "65 256", "65 -1", "65 4294967361"):
+        msg_create("netmail", 1, 0x0100, "ABC")
+        log = recode_run("66 98\n%s\n" % line, rc=1)
+        check("table.txt: Error in line 2." in log,
+              "%r: error in the log\n%s" % (line, log))
+        raw = msg_raw_fields("netmail/1.msg")
+        check(raw["subj"].split(b"\0")[0] == b"ABC",
+              "%r: message is not changed" % line)
+
+
+# ---- Packets without the terminating zero word ---------------------------
+
+NO_TERMINATOR = ((b"\0", "one zero byte"), (b"", "nothing"))
+TERM_WARNING = "missing or incomplete terminator in PKT 'pktin/1.pkt'"
+
+
+@test
+def pkt_no_terminator_move(w):
+    """A packet which ends with one zero byte or without the zero word (e.g.
+    D'Bridge 4) is not bad: a moved message is removed from it, the packet is
+    rebuilt with the zero word, and the next run does not move it again."""
+    for tail, what in NO_TERMINATOR:
+        shutil.rmtree("pktin", ignore_errors=True)
+        shutil.rmtree("netmail", ignore_errors=True)
+        first = pkt_msg("first")
+        pkt_write("pktin/1.pkt", [first, pkt_msg("second")], tail=tail)
+        cfg = ('ScanDir: "#pktin"\nMask: * * * * "second" *\n'
+               'Action: Move "netmail"\n')
+        log = run(cfg)
+        check(TERM_WARNING in log, "%s: warning in log" % what)
+        check("Error" not in log and "skipped" not in log,
+              "%s: packet is not bad\n%s" % (what, log))
+        check([m["subj"] for m in netmail()] == ["second"],
+              "%s: message moved" % what)
+        with open("pktin/1.pkt", "rb") as f:
+            check(f.read() == pkt_header() + first + b"\0\0",
+                  "%s: packet rebuilt with the zero word" % what)
+        run(cfg)
+        check(len(netmail()) == 1, "%s: not moved again" % what)
+
+
+@test
+def pkt_no_terminator_unchanged(w):
+    """A packet without the zero word whose messages are all kept is not
+    changed and is not reported bad."""
+    for tail, what in NO_TERMINATOR:
+        shutil.rmtree("pktin", ignore_errors=True)
+        shutil.rmtree("netmail", ignore_errors=True)
+        data = pkt_write("pktin/1.pkt", [pkt_msg("first"),
+                                         pkt_msg("second")], tail=tail)
+        log = run('ScanDir: "#pktin"\nMask: * * * * * *\n'
+                  'Action: Copy "netmail"\n')
+        check(TERM_WARNING in log, "%s: warning in log" % what)
+        check("Error" not in log and "skipped" not in log,
+              "%s: packet is not bad\n%s" % (what, log))
+        check(len(netmail()) == 2, "%s: two messages copied" % what)
+        with open("pktin/1.pkt", "rb") as f:
+            check(f.read() == data, "%s: packet is not changed" % what)
+
+
+@test
+def pkt_no_terminator_move_all(w):
+    """Moving all messages from a packet without the zero word removes the
+    packet."""
+    for tail, what in NO_TERMINATOR:
+        shutil.rmtree("pktin", ignore_errors=True)
+        shutil.rmtree("netmail", ignore_errors=True)
+        pkt_write("pktin/1.pkt", [pkt_msg("first"), pkt_msg("second")],
+                  tail=tail)
+        run('ScanDir: "#pktin"\nMask: * * * * * *\n'
+            'Action: Move "netmail"\n')
+        check(not os.path.exists("pktin/1.pkt"), "%s: packet removed" % what)
+        check(len(netmail()) == 2, "%s: two messages moved" % what)
+
+
+@test
+def pkt_one_garbage_byte_is_bad(w):
+    """One non-zero byte after the last message is garbage: the packet is
+    bad as before."""
+    data = pkt_write("pktin/1.pkt", [pkt_msg("first")], tail=b"\x01")
+    log = run('ScanDir: "#pktin"\nMask: * * * * * *\n'
+              'Action: Copy "netmail"\n')
+    check("Unable to read signature from PKT 'pktin/1.pkt'" in log and
+          "PKT 'pktin/1.pkt' skipped" in log, "packet is bad and skipped")
+    check(TERM_WARNING not in log, "no warning about the terminator")
+    with open("pktin/1.pkt", "rb") as f:
+        check(f.read() == data, "packet is not changed")
+
+
 # ---- Unpacking outbound (ScanDir: ... Unpack) ----------------------------
 
 def unpack_run():
@@ -453,6 +579,9 @@ def main():
         try:
             t(w)
             print("PASS  %s" % t.__name__)
+            ok = True
+        except rt.Skip as e:
+            print("SKIP  %s: %s" % (t.__name__, e))
             ok = True
         except TestFailure as e:
             print("FAIL  %s: %s" % (t.__name__, e))

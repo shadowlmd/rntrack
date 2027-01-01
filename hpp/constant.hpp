@@ -70,7 +70,7 @@
 #ifdef VERSION
     #undef VERSION
 #endif
-#define VERSION               "2.4.1"
+#define VERSION               "2.5.0"
 #ifdef __PERL_VERSION__
     #define Perl              "/Perl"
 #else
@@ -117,7 +117,14 @@
 #define LOGN             103
 #define LOGD             105
 
-#define BUFF_SIZE        1024
-#define SMALL_BUFF_SIZE  512
+// Maximum length of a path. Buffers for paths are declared with
+// PATH_BUFF_SIZE: RSTRLCPY(Buff, Src, BUFF_SIZE) writes up to BUFF_SIZE + 1
+// bytes, and a short name may be appended after that with sprintf.
+#ifdef __unix__
+    #define BUFF_SIZE    4096
+#else
+    #define BUFF_SIZE    1024
+#endif
+#define PATH_BUFF_SIZE   (BUFF_SIZE + 64)
 
 #endif

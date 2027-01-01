@@ -181,7 +181,11 @@ XSdEfInE(perl_Update)
     if(tmt != NULL)
     {
         str = SvPV(*tmt, n_a);
-        RSTRLCPY(CurrMsg->_Body, str, n_a);
+
+        // The new text may be longer than the old one
+        free(CurrMsg->_Body);
+        CurrMsg->SetBody(str, n_a);
+        CurrMsg->fEmpty = (CurrMsg->_Body[0] == '\0') ? 1 : 0;
     }
 
     tmt = hv_fetch(m, "AreaName", 8, FALSE);
@@ -189,7 +193,7 @@ XSdEfInE(perl_Update)
     if(tmt != NULL)
     {
         str = SvPV(*tmt, n_a);
-        RSTRLCPY(CurrMsg->_AreaName, str, 128);
+        RSTRLCPY(CurrMsg->_AreaName, str, 127);
     }
 
     tmt = hv_fetch(m, "Cost", 4, FALSE);
@@ -651,7 +655,7 @@ int _LoadScriptFile(char * fname)
 int ScriptWordExists(char * word)
 {
 #if defined (__PERL_VERSION__)
-    char Buff[1024];
+    char * Buff;
     SV * val;
 
     if(!ScriptSystemInitialised)
@@ -659,8 +663,11 @@ int ScriptWordExists(char * word)
         return 0;
     }
 
+    Buff = (char *)malloc(strlen(word) + 20);
+    CheckMem(Buff);
     sprintf(Buff, "defined(&%s);", word);
     val = perl_eval_pv(Buff, TRUE);
+    free(Buff);
 
     if(SvIV(val) == 1)
     {
@@ -806,39 +813,41 @@ ScrRet DoSomeWordRc(char * word)
 }
 
 #if defined (__PERL_VERSION__)
+// Adds the kludge to the hash of arrays. The text comes from messages, so it
+// must not be passed to eval.
 void MakeHash(const char * KName, char * KBody)
 {
-    char * buff;
-    char * tmt;
-    char * p1, * p2;
+    SV ** Elem;
+    AV * List;
 
-    buff = (char *)malloc(10240);
-    tmt  = NULL;
-
-    if(KBody != NULL && KBody[0] != '\0')
+    if(KName == NULL)
     {
-        tmt = (char *)malloc(strlen(KBody) * 2 + 2);
-
-        for(p1 = tmt, p2 = KBody; *p2 != '\0'; p1++, p2++)
-        {
-            if(*p2 == '\'')
-            {
-                *p1 = '\\';
-                p1++;
-            }
-
-            *p1 = *p2;
-        }
-        *p1 = '\0';
+        KName = "undef";
     }
 
-    sprintf(buff, "push(@{$" KLUVARNAME "{'%s'}},'%s');",
-            (KName != NULL) ? KName : "undef",
-            (tmt != NULL) ? tmt : "undef");
-    Log.Level(LOGD) << buff << EOL;
-    perl_eval_pv(buff, TRUE);
-    free(buff);
-    free(tmt);
+    if(KBody == NULL || KBody[0] == '\0')
+    {
+        KBody = (char *)"undef";
+    }
+
+    Elem = hv_fetch(k, KName, (I32)strlen(KName), TRUE);
+
+    if(Elem == NULL)
+    {
+        return;
+    }
+
+    if(SvROK(*Elem))
+    {
+        List = (AV *)SvRV(*Elem);
+    }
+    else
+    {
+        List = newAV();
+        sv_setsv(*Elem, sv_2mortal(newRV_noinc((SV *)List)));
+    }
+
+    av_push(List, newSVpv(KBody, 0));
 } // MakeHash
 #endif /* defined(__PERL_VERSION__) */
 

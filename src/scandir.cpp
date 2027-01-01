@@ -412,6 +412,8 @@ int ScanDir::Do(void)
 {
     cMSG m;
     MSGBASE * s;
+    char * sInbound;
+    int rc;
 
     CHP = 39;
 
@@ -475,8 +477,13 @@ int ScanDir::Do(void)
         s = TempMail;
         Log.Level(LOGI) << "Unpack outbound to " << _Base->BaseName() << EOL;
         TempMail = _Base;
+        // Attached files are looked for as this ScanDir will do it
+        sInbound      = ::FileInbound;
+        ::FileInbound = FileInbound();
+        rc = DoRepack();
+        ::FileInbound = sInbound;
 
-        if(!DoRepack())
+        if(!rc)
         {
             Log.Level(LOGE) << "Unable unpack outbound" << EOL;
             TempMail = s;
@@ -504,6 +511,9 @@ int ScanDir::Do(void)
             Log.Level(LOGD) << "Current message: " << _Base->MessageName() <<
                             EOL;
 
+            // ReadMsg of some bases does not set errno for a bad message
+            errno = 0;
+
             if(!_Base->ReadMsg(m))
             {
                 if(errno == EACCES)
@@ -518,7 +528,10 @@ int ScanDir::Do(void)
 
                     if(errno == ENOENT)
                     {
-                        _Base->Close();
+                        Log.Level(LOGW) << "Message " <<
+                                        _Base->MessageName() <<
+                                        " has disappeared, skipped." << EOL;
+                        errno = 0;
                     }
                     else
                     {

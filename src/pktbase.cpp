@@ -208,6 +208,7 @@ bool PKTBASE::CopyTail(FILE * tf)
 {
     char Buffer[10240];
     int rc;
+    long Len = 0;
 
     while(!feof(fh))
     {
@@ -225,7 +226,17 @@ bool PKTBASE::CopyTail(FILE * tf)
             Log.Level(LOGE) << "   Error writing tail of PKT." << EOL;
             return FALSE;
         }
+
+        Len += rc;
     }
+
+    // Complete the zero word at the end of a packet without it (see Next())
+    if(Len < 2 && fwrite("\0\0", 1, 2 - Len, tf) != (size_t)(2 - Len))
+    {
+        Log.Level(LOGE) << "   Error writing tail of PKT." << EOL;
+        return FALSE;
+    }
+
     return TRUE;
 }
 
@@ -362,7 +373,7 @@ bool PKTBASE::CopyMessages(FILE * tf)
 bool PKTBASE::_Close(void)
 {
     uint Num;
-    char TempName[BUFF_SIZE];
+    char TempName[PATH_BUFF_SIZE];
     char * tmt;
     FILE * tf;
 
@@ -718,7 +729,8 @@ bool PKTBASE::Set(char * Dir, int BaseType)
 bool PKTBASE::Next(void)
 {
     int SIGN;
-    char Buff[1024];
+    size_t n;
+    char Buff[PATH_BUFF_SIZE];
     struct dirent * de;
 
     Log.Level(LOGD) << "----- PKTBASE::Next() -----" << EOL;
@@ -728,8 +740,17 @@ bool PKTBASE::Next(void)
     if(fh != NULL)
     {
         Log.Level(LOGD) << "PKTBASE::Next(). fh != NULL" << EOL;
+        n = fread(&SIGN, 1, 2, fh);
 
-        if(fread(&SIGN, 2, 1, fh) != 1)
+        // Some software (e.g. D'Bridge) ends the packet with one zero byte
+        // instead of a zero word, or without it at all. Accept it as the
+        // end of the packet.
+        if(n < 2 && !ferror(fh) && SIGN == 0)
+        {
+            Log.Level(LOGW) << "   Warning: missing or incomplete terminator "
+                            "in PKT '" << PktName << "'" << EOL;
+        }
+        else if(n != 2)
         {
             Log.Level(LOGE) <<
                             "   Error: Unable to read signature from PKT '" << PktName <<
@@ -774,7 +795,9 @@ bool PKTBASE::Next(void)
 
             if(fsCompareName(de->d_name, "*.[Pp][Kk][Tt]") != 0)
             {
-                sprintf(Buff, "%s" PATHDELIMS "%s", DirName, de->d_name);
+                RSTRLCPY(Buff, DirName, BUFF_SIZE);
+                RSTRLCAT(Buff, PATHDELIMS, BUFF_SIZE);
+                RSTRLCAT(Buff, de->d_name, BUFF_SIZE);
                 break;
             }
         }
@@ -870,7 +893,7 @@ bool PKTBASE::_Open(void)
     fh = fopen(PktName, "r+b");
 #ifdef __unix__
 
-    if(errno == EACCES)
+    if(fh == NULL && errno == EACCES)
     {
         Log.Level(LOGE) << "   Error _open PKT '" << PktName <<
                         "' - permission denied." << EOL;
@@ -1069,10 +1092,10 @@ char * PKTBASE::ReadToMem(void)
 
 char * PKTBASE::MessageName(void)
 {
-    static char Buff[2048];
+    static char Buff[PATH_BUFF_SIZE];
 
-    RSTRLCPY(Buff, "#", 2048);
-    RSTRLCAT(Buff, PktName, 2048);
+    RSTRLCPY(Buff, "#", BUFF_SIZE);
+    RSTRLCAT(Buff, PktName, BUFF_SIZE);
     sprintf(Buff + strlen(Buff), ":%u", MsgNum);
     return Buff;
 }
@@ -1316,7 +1339,7 @@ bool PKTBASE::CheckOut(void)
 
 char * PKTBASE::BaseName(void)
 {
-    static char Buff[BUFF_SIZE];
+    static char Buff[PATH_BUFF_SIZE];
 
     RSTRLCPY(Buff, "#", BUFF_SIZE);
 

@@ -1,15 +1,23 @@
 /*
  *  msgtool - test helper for RNtrack: creates and dumps messages
- *            in JAM and Squish message bases using smapi.
+ *            in JAM, Squish and *.MSG message bases using smapi.
  *
  *  Usage:
- *    msgtool create jam|squish <base> <attr> <subject> [<kludge>...]
+ *    msgtool create jam|squish|msg <base> <attr> <subject> [<kludge>...]
  *        <attr>   - XMSG attributes (hex, e.g. 0x0100)
  *        <kludge> - control line without the leading ^A, e.g. "FLAGS DIR"
- *        MSGTOOL_FROM and MSGTOOL_TO environment variables set the names
- *    msgtool dump jam|squish <base>
+ *        MSGTOOL_FROM and MSGTOOL_TO environment variables set the names,
+ *        MSGTOOL_ORIG and MSGTOOL_DEST the addresses (zone:net/node.point),
+ *        MSGTOOL_NONUL passes the text length without the trailing zero
+ *    msgtool dump jam|squish|msg <base>
  *        prints one line per message:
  *        <num> attr=<hex> subj=<subject> ctrl=<kludge>|<kludge>|...
+ *    msgtool kill jam|squish|msg <base> <num>
+ *        deletes message number <num>
+ *    msgtool validate jam|squish|msg <base>
+ *        exit code 0 if the base exists, 1 if not
+ *    msgtool delete jam|squish|msg <base>
+ *        deletes the whole base
  */
 
 #include <stdio.h>
@@ -30,6 +38,11 @@ static word BaseType(const char * t)
         return MSGTYPE_SQUISH | MSGTYPE_NOTH;
     }
 
+    if(strcmp(t, "msg") == 0)
+    {
+        return MSGTYPE_SDM;
+    }
+
     fprintf(stderr, "unknown base type '%s'\n", t);
     exit(2);
 }
@@ -39,12 +52,19 @@ static size_t FieldLen(const char * s, size_t size)
     return strlen(s) < size ? strlen(s) : size;
 }
 
-static void SetAddr(NETADDR & a)
+static void SetAddr(NETADDR & a, const char * env)
 {
-    a.zone  = 2;
-    a.net   = 5030;
-    a.node  = 1997;
-    a.point = 2;
+    unsigned z = 2, n = 5030, f = 1997, p = 2;
+
+    if(getenv(env))
+    {
+        sscanf(getenv(env), "%u:%u/%u.%u", &z, &n, &f, &p);
+    }
+
+    a.zone  = (word)z;
+    a.net   = (word)n;
+    a.node  = (word)f;
+    a.point = (word)p;
 }
 
 static int Create(word type, const char * base, dword attr,
@@ -69,8 +89,8 @@ static int Create(word type, const char * base, dword attr,
     memcpy(x.from, from, FieldLen(from, sizeof(x.from)));
     memcpy(x.to, to, FieldLen(to, sizeof(x.to)));
     memcpy(x.subj, subj, FieldLen(subj, sizeof(x.subj)));
-    SetAddr(x.orig);
-    SetAddr(x.dest);
+    SetAddr(x.orig, "MSGTOOL_ORIG");
+    SetAddr(x.dest, "MSGTOOL_DEST");
     x.date_written.date.da = 5;
     x.date_written.date.mo = 1;
     x.date_written.date.yr = 2024 - 1980;
@@ -86,9 +106,10 @@ static int Create(word type, const char * base, dword attr,
         strcat(ctrl, klu[i]);
     }
 
-    /* smapi modifies the text in place, so it must be writable */
+    /* smapi modifies the text in place, so it must be writable;
+       MSGTOOL_NONUL passes the text length without the trailing zero */
     char text[] = "Test message body.\r";
-    dword tlen = (dword)strlen(text) + 1;
+    dword tlen = (dword)strlen(text) + (getenv("MSGTOOL_NONUL") ? 0 : 1);
     dword clen = (dword)strlen(ctrl) + 1;
 
     HMSG msg = MsgOpenMsg(area, MOPEN_CREATE, 0);
@@ -147,13 +168,37 @@ static int Dump(word type, const char * base)
     return 0;
 }
 
+static int Kill(word type, const char * base, dword num)
+{
+    HAREA area = MsgOpenArea((byte *)base, MSGAREA_NORMAL, type);
+
+    if(area == NULL)
+    {
+        fprintf(stderr, "cannot open area '%s', msgapierr=%d\n", base,
+                (int)msgapierr);
+        return 1;
+    }
+
+    int rc = 0;
+    if(MsgKillMsg(area, num) != 0)
+    {
+        fprintf(stderr, "cannot kill message %lu, msgapierr=%d\n",
+                (unsigned long)num, (int)msgapierr);
+        rc = 1;
+    }
+
+    MsgCloseArea(area);
+    return rc;
+}
+
 int main(int argc, char ** argv)
 {
     struct _minf minf;
 
     if(argc < 4)
     {
-        fprintf(stderr, "usage: msgtool create|dump jam|squish <base> ...\n");
+        fprintf(stderr, "usage: msgtool create|dump|kill|validate|delete "
+                "jam|squish|msg <base> ...\n");
         return 2;
     }
 
@@ -173,6 +218,18 @@ int main(int argc, char ** argv)
     else if(strcmp(argv[1], "dump") == 0)
     {
         rc = Dump(type, argv[3]);
+    }
+    else if(strcmp(argv[1], "kill") == 0 && argc >= 5)
+    {
+        rc = Kill(type, argv[3], (dword)strtoul(argv[4], NULL, 10));
+    }
+    else if(strcmp(argv[1], "validate") == 0)
+    {
+        rc = MsgValidate(type, (byte *)argv[3]) ? 0 : 1;
+    }
+    else if(strcmp(argv[1], "delete") == 0)
+    {
+        rc = MsgDeleteBase(argv[3], type) ? 0 : 1;
     }
     else
     {

@@ -154,13 +154,23 @@ LogStream & LogStream::Level(uint Lvl)
     return *this;
 }
 
+// Only for numbers and single characters
 void LogStream::ShowLine(const char * format, ...)
 {
-    FILE * CurrFh;
-    char * tmt, * tmt2;
-    char * Buff;
-    bool ToFile, ToScreen;
+    char Buff[64];
     va_list ll;
+
+    va_start(ll, format);
+    vsprintf(Buff, format, ll);
+    va_end(ll);
+    ShowText(Buff);
+}
+
+void LogStream::ShowText(const char * Text)
+{
+    FILE * CurrFh;
+    const char * tmt, * tmt2;
+    bool ToFile, ToScreen;
 
     ToFile   = TRUE;
     ToScreen = FALSE;
@@ -201,20 +211,13 @@ void LogStream::ShowLine(const char * format, ...)
 
     if(ToScreen)
     {
-        va_start(ll, format);
-        vprintf(format, ll);
-        va_end(ll);
+        fputs(Text, stdout);
         fflush(stdout);
     }
 
     if(ToFile && CurrFh != stdout)
     {
-        Buff = (char *)malloc(20480);
-        assert(Buff != NULL);
-        tmt = Buff;
-        va_start(ll, format);
-        vsprintf(Buff, format, ll);
-        va_end(ll);
+        tmt  = Text;
         tmt2 = tmt;
 
         if(NewLine != 0)
@@ -259,26 +262,23 @@ void LogStream::ShowLine(const char * format, ...)
             if(*tmt == '\n')
             {
                 NewLine = -1;
-                *tmt    = '\0';
 
                 if(tmt2 != tmt)
                 {
-                    fputs(tmt2, CurrFh);
+                    fwrite(tmt2, tmt - tmt2, 1, CurrFh);
                 }
 
-                *tmt = '\n';
                 fputs("\n", CurrFh);
                 tmt++;
             }
         }
         fflush(CurrFh);
-        free(Buff);
     }
-} // ShowLine
+} // ShowText
 
 LogStream & LogStream::operator <<(const char * p)
 {
-    ShowLine("%s", p);
+    ShowText(p != NULL ? p : "(null)");
     return *this;
 }
 

@@ -16,9 +16,6 @@
  *  $Id$
  */
 
-#ifndef __unix__
-    #include <process.h>
-#endif
 #ifndef __GNUC__
     #include <io.h>
     #include <direct.h>
@@ -42,10 +39,17 @@
     #include <malloc.h>
 #endif
 #include "compiler.h"
+// compiler.h undefines __unix__ for DJGPP and EMX
+#ifdef __unix__
+    #include <sys/wait.h>
+#else
+    #include <process.h>
+#endif
 #include "log.hpp"
 #include "mytypes.hpp"
 #include "constant.hpp"
 #include "utils.hpp"
+#include "string.hpp"
 #include "vars.hpp"
 #include "wildmat.hpp"
 
@@ -112,7 +116,7 @@ int StrIsXNum(char * Str)
 {
     while(*Str != '\0')
     {
-        if(isxdigit(*Str) == 0)
+        if(isxdigit((uchar) * Str) == 0)
         {
             return FALSE;
         }
@@ -124,6 +128,11 @@ int StrIsXNum(char * Str)
 
 int FileCopy(char * Dst, char * Src)
 {
+    if(strcmp(Dst, Src) == 0)
+    {
+        return TRUE;
+    }
+
 #if defined (__OS2__) && !defined (__WATCOMC__)
     return DosCopy((uchar *)Src, (uchar *)Dst, 1) == 0;
 #elif defined (__NT__)
@@ -180,6 +189,11 @@ int FileCopy(char * Dst, char * Src)
 
 int FileMove(char * Dst, char * Src)
 {
+    if(strcmp(Dst, Src) == 0)
+    {
+        return TRUE;
+    }
+
     if(!FileCopy(Dst, Src))
     {
         return FALSE;
@@ -197,10 +211,10 @@ FILE * fcopen(const char * Name, const char * Mode)
 {
 // Open file and create path if need.
     char * tmt;
-    char Buff[1024];
+    char * Buff;
 
-    umask(0);
-    strcpy(Buff, Name);
+    Buff = strdup(Name);
+    CheckMem(Buff);
     tmt = strrchr(Buff, PATHDELIMC);
 
     if(tmt != NULL)
@@ -220,47 +234,237 @@ FILE * fcopen(const char * Name, const char * Mode)
         mymkdir(Buff);
     }
 
+    free(Buff);
     return fopen(Name, Mode);
 } // fcopen
 
-int ExecP(char * Name)
+static bool IsBlank(char c)
 {
-// hmm...
-#if 0
-    char Buff[4096];
-    char * argv[200];
-    char * tmt, * tmt2;
-    int i;
-    memset(argv, 0, sizeof(argv));
-    strcpy(Buff, Name);
-    tmt = Buff;
-    i   = 0;
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
 
-    do
+// Splits a command line into arguments. They are separated with spaces; text
+// in double quotes is one argument. On Unix single quotes and a backslash work
+// as in sh, on other systems they are ordinary characters. Argv ends with NULL
+// and is freed with FreeCommand. Returns NULL or the text of the error, then
+// Argv is not set.
+const char * SplitCommand(const char * Cmd, char ** & Argv)
+{
+    char ** Args;
+    char * Arg, * d;
+    char Quote;
+    int Count;
+#ifdef __unix__
+    static const char Quotes[] = "\"'";
+#else
+    static const char Quotes[] = "\"";
+#endif
+
+    Quote = '\0';
+    Count = 0;
+    Args  = (char **)malloc(sizeof(char *) * (strlen(Cmd) / 2 + 2));
+    Arg   = (char *)malloc(strlen(Cmd) + 1);
+    CheckMem((char *)Args);
+    CheckMem(Arg);
+
+    for(;;)
     {
-        tmt2 = strchr(tmt, ' ');
-
-        if(tmt2 != NULL)
+        while(IsBlank(*Cmd))
         {
-            *tmt2   = '\0';
-            argv[i] = tmt;
-            tmt = tmt2 + 1;
+            Cmd++;
+        }
 
-            while(isspace((uchar) * tmt))
+        if(*Cmd == '\0')
+        {
+            break;
+        }
+
+        for(d = Arg; *Cmd != '\0' && (Quote != '\0' || !IsBlank(*Cmd)); Cmd++)
+        {
+            if(Quote != '\0' && *Cmd == Quote)
             {
-                tmt++;
+                Quote = '\0';
             }
-            i++;
+            else if(Quote == '\0' && strchr(Quotes, *Cmd) != NULL)
+            {
+                Quote = *Cmd;
+            }
+#ifdef __unix__
+            else if(*Cmd == '\\' && Cmd[1] != '\0' && (Quote == '\0' ||
+                    (Quote == '"' && strchr("\"\\$`", Cmd[1]) != NULL)))
+            {
+                *d++ = *++Cmd;
+            }
+#endif
+            else
+            {
+                *d++ = *Cmd;
+            }
+        }
+
+        *d = '\0';
+        Args[Count] = strdup(Arg);
+        CheckMem(Args[Count]);
+        Count++;
+    }
+
+    Args[Count] = NULL;
+    free(Arg);
+
+    if(Count != 0 && Quote == '\0')
+    {
+        Argv = Args;
+        return NULL;
+    }
+
+    FreeCommand(Args);
+    return Count == 0 ? "Empty command." : "Unclosed quote in the command.";
+} // SplitCommand
+
+void FreeCommand(char ** Argv)
+{
+    int i;
+
+    for(i = 0; Argv[i] != NULL; i++)
+    {
+        free(Argv[i]);
+    }
+
+    free(Argv);
+}
+
+#ifndef __unix__
+// spawnvp joins arguments with spaces. Quotes the argument, so that the C
+// runtime of the called program reads it back as one argument.
+static void QuoteArg(char * Line, const char * Arg)
+{
+    size_t Slashes;
+
+    if(*Arg != '\0' && strpbrk(Arg, " \t\r\n\v\"") == NULL)
+    {
+        strcpy(Line, Arg);
+        return;
+    }
+
+    *Line++ = '"';
+
+    for(Slashes = 0; *Arg != '\0'; Arg++)
+    {
+        if(*Arg == '\\')
+        {
+            Slashes++;
+        }
+        else
+        {
+            // Backslashes before a quote are doubled, the quote is escaped
+            if(*Arg == '"')
+            {
+                for(Slashes++; Slashes != 0; Slashes--)
+                {
+                    *Line++ = '\\';
+                }
+            }
+
+            Slashes = 0;
+        }
+
+        *Line++ = *Arg;
+    }
+
+    for(; Slashes != 0; Slashes--)
+    {
+        *Line++ = '\\';
+    }
+
+    *Line++ = '"';
+    *Line   = '\0';
+} // QuoteArg
+#endif
+
+// Runs the program directly, without a shell. Returns its exit code or -1 if it
+// can not be run.
+#ifdef __unix__
+int ExecP(char ** Argv)
+{
+    int Status;
+    pid_t Pid;
+
+    Pid = fork();
+
+    if(Pid == 0)
+    {
+        execvp(Argv[0], Argv);
+        perror(Argv[0]);
+        _exit(127);
+    }
+
+    if(Pid == -1)
+    {
+        return -1;
+    }
+
+    while(waitpid(Pid, &Status, 0) == -1)
+    {
+        if(errno != EINTR)
+        {
+            return -1;
         }
     }
-    while(tmt2 != NULL);
-    argv[i] = tmt;
-    i = spawnvp(P_WAIT, argv[0], argv);
-    return i;
 
-#endif // if 0
-    return system(Name);
+    if(!WIFEXITED(Status))
+    {
+        return 128 + WTERMSIG(Status);
+    }
+
+    return WEXITSTATUS(Status) == 127 ? -1 : WEXITSTATUS(Status);
 } // ExecP
+
+#else
+
+int ExecP(char ** Argv)
+{
+    char ** Quoted;
+    char * Name, * Ext;
+    int i, rc;
+
+    // Only .exe and .com are programs, batch files are run by a shell
+    Name = (char *)malloc(strlen(Argv[0]) + 5);
+    CheckMem(Name);
+    strcpy(Name, Argv[0]);
+    Ext = strrchr(Name, '.');
+
+    if(Ext == NULL || strpbrk(Ext, "\\/") != NULL)
+    {
+        strcat(Name, ".exe");
+    }
+    else if(stricmp(Ext, ".exe") != 0 && stricmp(Ext, ".com") != 0)
+    {
+        Log.Level(LOGE) << "'" << Name << "' is not a program (.exe or .com)." <<
+                        EOL;
+        free(Name);
+        return -1;
+    }
+
+    for(i = 0; Argv[i] != NULL; i++)
+    {}
+
+    Quoted = (char **)malloc(sizeof(char *) * (i + 1));
+    CheckMem((char *)Quoted);
+
+    for(i = 0; Argv[i] != NULL; i++)
+    {
+        Quoted[i] = (char *)malloc(strlen(Argv[i]) * 2 + 3);
+        CheckMem(Quoted[i]);
+        QuoteArg(Quoted[i], Argv[i]);
+    }
+
+    Quoted[i] = NULL;
+    rc = spawnvp(P_WAIT, Name, Quoted);
+    FreeCommand(Quoted);
+    free(Name);
+    return rc;
+} // ExecP
+#endif
 
 char * GetFilePath(char * Path, char * Name)
 {
@@ -359,7 +563,8 @@ char * GetFileName(char * FName, char * Name)
     return FName;
 } // GetFileName
 
-void nls_strupr(char * s)
+// Changes the case of the text, on Windows it is in the OEM code page
+static void ChangeCase(char * s, bool Upper)
 {
 #ifdef __NT__
     char * s2 = strdup(s);
@@ -369,7 +574,8 @@ void nls_strupr(char * s)
         int slen = (int)strlen(s);
 
         OemToChar(s2, s);
-        LCMapString(LOCALE_SYSTEM_DEFAULT, LCMAP_UPPERCASE, s, slen, s2,
+        LCMapString(LOCALE_SYSTEM_DEFAULT,
+                    Upper ? LCMAP_UPPERCASE : LCMAP_LOWERCASE, s, slen, s2,
                     slen + 1);
         CharToOem(s2, s);
         free(s2);
@@ -377,11 +583,21 @@ void nls_strupr(char * s)
 #else
     while(*s)
     {
-        *s = toupper((uchar) * s);
+        *s = Upper ? toupper((uchar) * s) : tolower((uchar) * s);
         s++;
     }
 #endif
-} // nls_strupr
+} // ChangeCase
+
+void nls_strupr(char * s)
+{
+    ChangeCase(s, TRUE);
+}
+
+void nls_strlwr(char * s)
+{
+    ChangeCase(s, FALSE);
+}
 
 #ifdef __unix__
 unsigned int filelength(int fh)
@@ -443,7 +659,7 @@ const char * dirslashbug(const char * dirname)
 
 //   len = GetFullPathName(dirname, MAX_PATH, newname, &p);
 //   if ((len > 3) && (newname[len-1] == PATHDELIMC)) {
-    strcpy(newname, dirname);
+    my_strlcpy(newname, dirname, MAX_PATH);
     len = (int)strlen(newname);
 
     if((len > 1) && (newname[len - 1] == PATHDELIMC))
@@ -461,8 +677,8 @@ int fsCompareName(const char * Name, const char * Mask)
 #else
     char NewName[MAX_PATH];
     char NewMask[MAX_PATH];
-    strcpy(NewName, Name);
-    strcpy(NewMask, Mask);
+    my_strlcpy(NewName, Name, MAX_PATH);
+    my_strlcpy(NewMask, Mask, MAX_PATH);
     strupr(NewName);
     strupr(NewMask);
     return wildmat(NewName, NewMask);

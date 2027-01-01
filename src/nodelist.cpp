@@ -31,6 +31,7 @@
 #include <assert.h>
 
 #include "compiler.h"
+#include "string.hpp"
 #include "constant.hpp"
 #include "vars.hpp"
 #include "configure.hpp"
@@ -74,18 +75,25 @@ void ErrNdlFormat(const char * m)
     NodelistTurnOff = TRUE;
 }
 
+// Name - buffer of 512 bytes, the size of the name in the index file
 int FindNodelist(char * Mask, char * Name)
 {
     int maxext;
     DIR * dd;
     struct dirent * ff;
-    char NDir[512], Path[512], Fname[512];
+    char NDir[PATH_BUFF_SIZE], Path[PATH_BUFF_SIZE], Fname[PATH_BUFF_SIZE];
     char * tmt = NULL;
     FILE * ft;
 
     *Name   = '\0';
     Path[1] = '\0';
     maxext  = (-1);
+
+    if(strlen(Mask) > 511)
+    {
+        yyerror("Path to the nodelist is longer than 511 characters.");
+        return -1;
+    }
 
     GetFilePath(Path, Mask);
 
@@ -95,8 +103,8 @@ int FindNodelist(char * Mask, char * Name)
 #endif
       )
     {
-        strcpy(NDir, NodelistPath);
-        strcat(NDir, Path);
+        RSTRLCPY(NDir, NodelistPath, BUFF_SIZE);
+        RSTRLCAT(NDir, Path, BUFF_SIZE);
         strcpy(Path, NDir);
     }
 
@@ -104,7 +112,7 @@ int FindNodelist(char * Mask, char * Name)
 
     if(strchr(Fname, '*') || strchr(Fname, '?'))
     {
-        if((dd = opendir(dirslashbug(Path))) != 0)
+        if((dd = opendir(*Path == '\0' ? "." : dirslashbug(Path))) != 0)
         {
             while((ff = readdir(dd)) != NULL)
             {
@@ -116,8 +124,8 @@ int FindNodelist(char * Mask, char * Name)
                     if(StrIsNum(tmt) && atoi(tmt) > maxext)
                     {
                         maxext = atoi(tmt);
-                        strcpy(Name, Path);
-                        strcat(Name, ff->d_name);
+                        RSTRLCPY(Name, Path, 511);
+                        RSTRLCAT(Name, ff->d_name, 511);
                     }
                 }
             }
@@ -131,8 +139,8 @@ int FindNodelist(char * Mask, char * Name)
     }
     else
     {
-        strcpy(Name, Path);
-        strcat(Name, Fname);
+        RSTRLCPY(Name, Path, 511);
+        RSTRLCAT(Name, Fname, 511);
     }
 
     if(*Name == '\0')
@@ -185,6 +193,7 @@ bool CloseNodelist(void)
 int ReadNdlLine(char * Buff, int Count)
 {
     char * tmt;
+    int c;
 
     Buff[0] = ';';
 
@@ -200,7 +209,13 @@ int ReadNdlLine(char * Buff, int Count)
 
         tmt = strchr(Buff, '\n');
 
-        if(tmt != NULL)
+        if(tmt == NULL)
+        {
+            // Skip the rest of a too long line, only its beginning is used
+            while((c = fgetc(nh)) != EOF && c != '\n')
+            {}
+        }
+        else
         {
             *tmt = '\0';
         }
@@ -1053,6 +1068,7 @@ bool NodeLists::CompileNeed(void)
     return FALSE;
 } // CompileNeed
 
+// Buff - 4096 bytes
 char * NodeLists::Names(char * Buff)
 {
     NodeListElem * Elem;
@@ -1074,11 +1090,11 @@ char * NodeLists::Names(char * Buff)
             tmt = Elem->Name;
         }
 
-        strcat(Buff, tmt);
+        RSTRLCAT(Buff, tmt, 4095);
 
         if(i + 1 < Lists)
         {
-            strcat(Buff, ", ");
+            RSTRLCAT(Buff, ", ", 4095);
         }
     }
     return Buff;
@@ -1753,6 +1769,8 @@ int NodeLists::AddNodelist(char * tmt, int TempZone)
 
     Elem = (NodeListElem *)malloc(sizeof(NodeListElem) + 100);
     CheckMem((char *)Elem);
+    // The element is compared with memcmp, so the padding matters too
+    memset(Elem, 0, sizeof(NodeListElem));
     memcpy(Elem->Name, Buff, 512);
     Elem->Time = NdlStat.st_mtime;
     Elem->StartZone = StartZone;

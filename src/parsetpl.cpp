@@ -780,7 +780,7 @@ static int AddInetToAddr(Template * Tpl)
         {
             sprintf(Buff + strlen(
                         Buff), "p%u.",
-                    (unsigned int)Tpl->From->_FromAddr.Point());
+                    (unsigned int)Tpl->From->_ToAddr.Point());
         }
 
         sprintf(Buff + strlen(Buff), "f%u.",
@@ -1314,6 +1314,11 @@ void Template::AddStr(const char * c)
 {
     CHP = 77202;
 
+    if(c == NULL)
+    {
+        return;
+    }
+
     while(*c)
     {
         AddChar(*c);
@@ -1487,6 +1492,12 @@ int Template::Parse(void)
     }
 
     CHP = 77272;
+
+    if(LastTplLine != NULL)
+    {
+        free(LastTplLine);
+    }
+
     LastTplLine = (char *)malloc(MAXCFGLINE);
     CheckMem(LastTplLine);
 

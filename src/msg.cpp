@@ -64,13 +64,15 @@ time_t ToTime(char * txt)
     int i;
     time_t tt;
 
-    sscanf(txt, "%02u %3s %02u  %02u:%02u:%02u",
+    memset(&t, 0, sizeof(t));
+    memset(mon, 0, sizeof(mon));
+    sscanf(txt, "%2d %3s %2d  %2d:%2d:%2d",
            &t.tm_mday, mon, &t.tm_year,
            &t.tm_hour, &t.tm_min, &t.tm_sec
           );
 
     t.tm_isdst = -1;
-    t.tm_mon   = -1; /* Current time is returned if month is not found */
+    t.tm_mon   = -1;
 
     if(t.tm_year < 70)
     {
@@ -85,6 +87,12 @@ time_t ToTime(char * txt)
             break;
         }
     }
+
+    if(t.tm_mon == -1) /* The month is not found */
+    {
+        return time(NULL);
+    }
+
     tt = mktime(&t);
     return tt != (time_t)-1 ? tt : time(NULL);
 } // ToTime
@@ -388,7 +396,14 @@ Kludge::Kludge(char * Txt)
     {
         // Origin:'
         CHP = 314;
-        Set((char *)" * Origin:", p2 + 10);
+        p2 += 9;
+
+        if(*p2 == ' ')
+        {
+            p2++;
+        }
+
+        Set((char *)" * Origin:", p2);
     }
     else
     {
@@ -603,6 +618,7 @@ void cMSG::Normalise(void)
     Kludge * TKlu;
     char Ad1[500], Ad2[50];
     FA f;
+    char * Origin;
     char Buff[4096];
     int fIntlE;
     int fMsgidE;
@@ -729,8 +745,10 @@ void cMSG::Normalise(void)
             else if(stricmp(Klu->Name(), " * Origin:") == 0)
             {
                 CHP = 31525;
-                strcpy(Buff, Klu->Body());
-                tmt = strrchr(Buff, '(');
+                Origin = (char *)malloc(strlen(Klu->Body()) + 200);
+                CheckMem(Origin);
+                strcpy(Origin, Klu->Body());
+                tmt = strrchr(Origin, '(');
                 CHP = 31526;
 
                 if(tmt != NULL)
@@ -738,11 +756,12 @@ void cMSG::Normalise(void)
                     *tmt = '\0';
                 }
 
-                strcat(Buff, "(");
-                strcat(Buff, _FromAddr.ToStr());
-                strcat(Buff, ")");
+                strcat(Origin, "(");
+                strcat(Origin, _FromAddr.ToStr());
+                strcat(Origin, ")");
                 CHP = 31527;
-                Klu->Set(" * Origin:", Buff);
+                Klu->Set(" * Origin:", Origin);
+                free(Origin);
                 CHP = 31528;
             }
             else if(stricmp(Klu->Name(), "\1FLAGS") == 0)
@@ -891,21 +910,20 @@ void cMSG::AddKludge(const char * & Txt)
     }
 
     CHP = 304;
-    p   = tmt + strlen(tmt) - 1;
+
+    if(*tmt == '\0')
+    {
+        free(tmt);
+        return;
+    }
+
+    p = tmt + strlen(tmt) - 1;
 
     while(p != tmt && *p == ' ')
     {
         *p = '\0';
         p--;
     }
-    CHP = 305;
-
-    if(strlen(tmt) == 0)
-    {
-        free(tmt);
-        return;
-    }
-
     CHP  = 306;
     tmt2 = strdup(tmt);
     p    = tmt;
@@ -1532,7 +1550,7 @@ void cMSG::ParseMem(char * Buff)
         {
             // string.
             strncpy(BuffForSearch, tmt1, 126);
-            BuffForSearch[127] = '\0';
+            BuffForSearch[126] = '\0';
             nls_strupr(BuffForSearch);
 
             if((strstr(BuffForSearch, "SEEN-BY:") == BuffForSearch) ||

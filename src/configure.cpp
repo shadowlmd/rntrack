@@ -182,6 +182,7 @@ kwtable[] =
     {"SoftCheckInNodelists", _SOFTCHECKINNODELIST},
     {"CheckPoints:", _CHECKPOINTS},
     {"TrafficLogTemplate:", _TRAFFICLOGTEMPLATE},
+    {"StripPathInPKT", _STRIPPATHINPKT},
     {"Skip", _SKIP},
     {"Delete", _DELETE},
     {"Exit", _EXIT},
@@ -853,10 +854,29 @@ int SetSoftCheckInNodelists(void)
 
 // --------------------------------------------------------------------
 
+// Checks the command of the Action Call: it must not be empty or have an
+// unclosed quote
+int CheckCommand(const char * Cmd)
+{
+    char ** Argv;
+    const char * Err;
+
+    Err = SplitCommand(Cmd, Argv);
+
+    if(Err != NULL)
+    {
+        yyerror(Err);
+        return -1;
+    }
+
+    FreeCommand(Argv);
+    return 0;
+} // CheckCommand
+
 int SetAPktDir(char * tmt)
 {
-    char Buff[1024];
-    char Buff2[1024];
+    char Buff[PATH_BUFF_SIZE];
+    char Buff2[PATH_BUFF_SIZE];
 
     if(APktDir != NULL)
     {
@@ -901,6 +921,7 @@ int SetAPktDir(char * tmt)
     }
 
     APktDir = strdup(tmt);
+    CheckMem(APktDir);
     return 0;
 } // SetAPktDir
 
@@ -914,7 +935,7 @@ int SetCheckPoints(CheckPointsT pmode)
 
 int SetNodelistPath(char * tmt)
 {
-    char Buf[1024];
+    char Buf[PATH_BUFF_SIZE];
 
     if(strlen(tmt) == 0)
     {
@@ -1186,6 +1207,17 @@ int TakeChar(void)
         }
 
         LineNumber++;
+
+        if(strlen(CurrentLine) == MAXCFGLINE - 1 &&
+                CurrentLine[MAXCFGLINE - 2] != '\n')
+        {
+            Log.Level(LOGE) << "\nError in '" << ConfigFile << "' Line: " <<
+                            LineNumber << EOL;
+            Log.Level(LOGE) << "The line is longer than " <<
+                            (MAXCFGLINE - 2) << " characters." << EOL;
+            exit(-1);
+        }
+
         NeedLoad   = FALSE;
         Pos        = 0;
         CharNumber = 0;
@@ -1232,7 +1264,9 @@ int TakeChar(void)
 
 // --------------------------------------------------------------------
 
-void AddEnv(char * Buf, char * env)
+// Writes the value of the variable to Buf of Size bytes. Returns FALSE if it
+// does not fit.
+static bool AddEnv(char * Buf, size_t Size, char * env)
 {
     char * tmt;
 
@@ -1240,7 +1274,12 @@ void AddEnv(char * Buf, char * env)
 
     if(tmt != NULL)
     {
-        strcat(Buf, tmt);
+        if(strlen(tmt) >= Size)
+        {
+            return FALSE;
+        }
+
+        strcpy(Buf, tmt);
     }
     else if(StrIsXNum(env))
     {
@@ -1252,6 +1291,8 @@ void AddEnv(char * Buf, char * env)
     {
 //      strcat(Buf,env);
     }
+
+    return TRUE;
 }
 
 /*--------------------------------------------------------------------*/
@@ -1259,9 +1300,10 @@ void AddEnv(char * Buf, char * env)
 /*                                                                    */
 /*    Translate in string all '%blabla%' as environment variabless    */
 /*    and'%01%' as hexadecimal characters.                            */
+/*    Returns NULL if the result does not fit into Size bytes.        */
 /*--------------------------------------------------------------------*/
 
-char * PrepareString(char * tmt)
+static char * PrepareString(char * tmt, size_t Size)
 {
     char * tmt2, * c;
     static char Buff[MAXCFGLINE];
@@ -1271,6 +1313,12 @@ char * PrepareString(char * tmt)
 
     while(*tmt != '\0')
     {
+        // A character and zero are added here
+        if((size_t)(tmt2 - Buff) + 2 > Size)
+        {
+            return NULL;
+        }
+
         if(*tmt == '%')
         {
             tmt++;
@@ -1285,7 +1333,13 @@ char * PrepareString(char * tmt)
             if((c = strchr(tmt, '%')) != NULL)
             {
                 *c = '\0';
-                AddEnv(tmt2, tmt);
+
+                if(!AddEnv(tmt2, Size - (tmt2 - Buff), tmt))
+                {
+                    *c = '%';
+                    return NULL;
+                }
+
                 *c    = '%';
                 tmt   = c + 1;
                 tmt2 += strlen(tmt2);
@@ -1293,7 +1347,6 @@ char * PrepareString(char * tmt)
             else
             {
                 *tmt2++ = '%';
-                *tmt2++ = *tmt++;
                 *tmt2   = '\0';
                 continue;
             }
@@ -1317,6 +1370,7 @@ char * PrepareString(char * tmt)
 int yylex(void)
 {
     char * p;
+    char * Str;
 
     p = NULL;
 
@@ -1465,7 +1519,16 @@ int yylex(void)
             {
                 chpool[avail] = '\0';
                 avail -= (int)strlen(p);
-                strcpy(p, PrepareString(p));
+                Str    = PrepareString(p, MAXCFGLINE - avail);
+
+                if(Str == NULL)
+                {
+                    yyerror("String is too long.");
+                    LexStat = LEX_START;
+                    return LEXERR;
+                }
+
+                strcpy(p, Str);
                 avail += (int)(strlen(p) + 1);
                 yylval.ch = p;
                 LexStat   = LEX_START;
@@ -1502,12 +1565,14 @@ extern int yychar;
 
 int SetInclude(const char * tmt)
 {
+    int rc;
     int sLineNumber;
     char * schpool;
     char * sCurrentLine;
 
     FILE * sFh;
     char * sConfigFile;
+    static int Depth = 0;
 
     if(strlen(tmt) == 0)
     {
@@ -1521,6 +1586,12 @@ int SetInclude(const char * tmt)
         return -1;
     }
 
+    if(Depth == 20)
+    {
+        yyerror("Include files are nested too deep.");
+        return -1;
+    }
+
     sLineNumber  = LineNumber;
     sFh = fh;
     sConfigFile  = ConfigFile;
@@ -1529,10 +1600,10 @@ int SetInclude(const char * tmt)
     schpool      = chpool;
     sCurrentLine = CurrentLine;
 
-    if(ParseConfig(tmt) != 0)
-    {
-        return -1;
-    }
+    // The state is restored in any case: the caller frees it
+    Depth++;
+    rc = ParseConfig(tmt);
+    Depth--;
 
     LexStat     = LEX_START;
     chpool      = schpool;
@@ -1544,5 +1615,5 @@ int SetInclude(const char * tmt)
     free(ConfigFile);
     ConfigFile  = sConfigFile;
     NeedLoad    = TRUE;
-    return 0;
+    return rc == 0 ? 0 : -1;
 } // SetInclude

@@ -4,6 +4,55 @@
 ! - Bug fixed
 # - Added feature or changes
 
+2.5.0 2027-01-01 (tag "v2.5.0")
+-------------------------------
+# INCOMPATIBLE: Action Call runs the program directly, without a shell.
+  Before, the text of a message (@Subject, @FromName and so on) could run any
+  command. Now redirections, pipes, variables and wildcards do not work: the
+  program gets > | & $VAR * and so on as ordinary arguments. If you need them,
+  put the command into a script and call the script. A macro is always one
+  argument now, even if its text has spaces: in a shell script write "$1" with
+  the quotes
+# INCOMPATIBLE: on Windows, DOS and OS/2 Action Call runs only .exe and .com
+  files. For batch files and built-in commands write "cmd /c ..." (in DOS
+  "command.com /c ..."), but do not pass the text of messages to them: the
+  shell can run commands from it
+# INCOMPATIBLE: on Unix umask is respected when files are created. Before,
+  packets, ?LO and other files were writable by everyone. If your mailer or
+  tosser runs as another user, check the umask of RNtrack
+! Perl: a kludge of a received message could run Perl code
+! Perl: fix crash when a script makes the text of a message longer
+! fix crash of Action Poll on Linux
+! fix crash when FileInbound is set in a ScanDir but not globally
+! fix crashes with long paths, kludges, Origin lines and log lines
+! Unpack: messages with attached files get the right path and the KFS or TFS
+  flag back. If the path does not fit into the subject (71 characters), the
+  message stays in the packet and an error is logged
+! Unpack: packets made with APktDir or for file boxes and Immediate packets
+  were not unpacked. Packets of the own zone were not unpacked if the name of
+  Outbound has a dot, packets of other zones if Outbound is set without a path
+# Unpack: BadPackets is applied to bad packets in the Outbound. Before, they
+  were always left there
+! StripPathInPKT (remove the path of attached files from the subject of
+  messages when they are packed) did not work: the config parser did not know
+  this word, and the setting was not used anywhere
+! if *.MSG, a packet or ?LO can not be written (e.g. the disk is full), the
+  original message is not deleted
+! packets without the terminating zero word (e.g. from D'Bridge 4) are
+  accepted with a warning. Before, they were reported as bad, and messages
+  moved or deleted from them could be processed again on every run
+! *.MSG: BadMessages was sometimes not applied to a broken message (e.g. too
+  short). Note that without BadMessages in the config RNtrack exits at such
+  a message
+! Unix: CopyAttach and MoveAttach to the same path where the file already is
+  destroyed the file
+! ChangePath: a subject which would become too long is not changed. Before, it
+  was cut and the attached files could not be found
+! Windows: ToUpperPath and ToLowerPath corrupted Russian letters
+! Windows, DOS: SkipHiddenFiles hid normal files or did not hide hidden ones
+! @InetToAddr: use the point of the recipient, not of the sender
+! Unix: log the real exit code of the program run by Action Call
+
 2.4.1 2026-11-28 (tag "v2.4.1")
 -------------------------------
 ! JAM: do not convert MSGCPT to JMSG_CONFIRMREQ and back (backport from husky)

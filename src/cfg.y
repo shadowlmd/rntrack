@@ -130,9 +130,9 @@ char Buff[128];
 }
 
 
-static int ctoi(char *s) {
+static unsigned long ctoi(char *s) {
    char *foo;
-   int res = 0;
+   unsigned long res = 0;
 
    res = strtoul(s, &foo, 0);
    if (*foo)    /* parse error */
@@ -1471,6 +1471,9 @@ AAppendToFile : _APPENDTOFILE _STRING _STRING {
               ;
 
 ACall : _CALL _STRING _STRING _STRING {
+           if (CheckCommand($<ch>4) != 0) {
+              YYABORT;
+           }
            act->_Act = ACT_CALL;
            act->_Tpl = new Template();
            if (!act->_Tpl->Set($<ch>2)) {
@@ -1484,6 +1487,9 @@ ACall : _CALL _STRING _STRING _STRING {
            act->_TplName = strdup($<ch>4);
       }
       | _CALL _STRING {
+           if (CheckCommand($<ch>2) != 0) {
+              YYABORT;
+           }
            act->_Act = ACT_CALL;
            act->_TplName = strdup($<ch>2);
       }
@@ -1654,7 +1660,8 @@ ASplit      : _SPLIT _DIGIT_ {
 ARecode     : _RECODE _STRING {
                FILE *fp = NULL;
                char buf[512],*p,*q;
-               int in,on,count;
+               unsigned long in,on;
+               int count;
                int line = 0;
 
                   act->_Act = ACT_RECODE;
@@ -1675,19 +1682,19 @@ ARecode     : _RECODE _STRING {
                      q = strtok(NULL," \t\n#");
                      if (p != NULL && q != NULL) {
                         in = ctoi((char *)p);
-                        if (in > 255) {
-                           sprintf(buf, "%s: Error in line %d.", $<ch>2, line);
+                        on = ctoi((char *)q);
+                        if (in > 255 || on > 255) {
+                           snprintf(buf, sizeof(buf), "%s: Error in line %d.", $<ch>2, line);
                            yyerror(buf);
                            fclose(fp);
                            free(act->_TplName);
                            YYABORT;
                         }
-                        on=ctoi((char *)q);
                         if (in != 0 && on != 0) {
                            if (count++ < 256 ) {
                               act->_TplName[in]=on;
                            } else {
-                              sprintf(buf,"Char map table \"%s\" is big",$<ch>2);
+                              snprintf(buf, sizeof(buf), "Char map table \"%s\" is big",$<ch>2);
                               yyerror(buf);
                               fclose(fp);
                               free(act->_TplName);
