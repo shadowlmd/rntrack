@@ -128,6 +128,11 @@ int StrIsXNum(char * Str)
 
 int FileCopy(char * Dst, char * Src)
 {
+    if(strcmp(Dst, Src) == 0)
+    {
+        return TRUE;
+    }
+
 #if defined (__OS2__) && !defined (__WATCOMC__)
     return DosCopy((uchar *)Src, (uchar *)Dst, 1) == 0;
 #elif defined (__NT__)
@@ -184,6 +189,11 @@ int FileCopy(char * Dst, char * Src)
 
 int FileMove(char * Dst, char * Src)
 {
+    if(strcmp(Dst, Src) == 0)
+    {
+        return TRUE;
+    }
+
     if(!FileCopy(Dst, Src))
     {
         return FALSE;

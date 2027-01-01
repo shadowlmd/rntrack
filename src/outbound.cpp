@@ -366,49 +366,6 @@ int AddToLo(char * Txt)
     return TRUE;
 } // AddToLo
 
-int DelFromLo(char * Txt)
-{
-    int ind;
-    int rc;
-
-    if(LogLevel >= 5)
-    {
-        Log.Level(LOGD) << "Delete " << Txt << " from ?lo" << EOL;
-    }
-
-    ind = 0;
-
-    while(LoFile[ind] != 0)
-    {
-        if(LoFile[ind] == '^' || LoFile[ind] == '#')
-        {
-            rc = stricmp(&LoFile[ind + 1], Txt);
-        }
-        else
-        {
-            rc = stricmp(&LoFile[ind], Txt);
-        }
-
-        if(rc == 0)
-        {
-            LoFile[ind] = '~';
-        }
-
-        while(LoFile[ind] != '\0')
-        {
-            ind++;
-        }
-        ind++;
-    }
-
-    if(LogLevel >= 5)
-    {
-        Log.Level(LOGD) << "Done" << EOL;
-    }
-
-    return TRUE;
-} // DelFromLo
-
 // ?LO before the packet is unpacked
 static char * LoOrig = NULL;
 
@@ -1419,96 +1376,47 @@ static UnpackRc DoRepackFile(char * Name)
     return rc;
 } // DoRepackFile
 
-static int _FileInAPKT(char * FName)
-{
-    char Buff[PATH_BUFF_SIZE];
-    char * tmt;
-
-    Log.Level(LOGD) << "_FileInAPKT: Check '" << FName << "' in APKT dir?" <<
-                    EOL;
-    RSTRLCPY(Buff, FName, BUFF_SIZE);
-    tmt = strrchr(Buff, PATHDELIMC);
-
-    if(tmt != NULL)
-    {
-        *tmt = '\0';
-    }
-
-    if(stricmp(Buff, APktDir) != 0)
-    {
-        return FALSE;
-    }
-
-    Log.Level(LOGD) << "_FileInAPKT: Check '" << FName << "' is a PKT?" << EOL;
-
-    if(tmt != NULL)
-    {
-        *tmt = PATHDELIMC;
-    }
-
-    tmt = strrchr(Buff, '.');
-
-    if(tmt == NULL || fsCompareName(tmt, ".[Pp][Kk][Tt]") == 0)
-    {
-        return FALSE;
-    }
-
-    Log.Level(LOGD) << "_FileInAPKT: Ok. '" << FName << "' is a PKT." << EOL;
-    return TRUE;
-} // _FileInAPKT
-
-int DoRepackAPKT(char * Name)
+// Unpacks packets which are listed in ?LO. RNtrack always marks them with ^.
+static void DoRepackLo(char * Name)
 {
     int ind;
-
-    Log.Level(LOGD) << "Unpack APkt " << Name << EOL;
-
-    if(APktDir == NULL)
-    {
-        return TRUE;
-    }
+    bool Changed;
+    UnpackRc rc;
 
     if(!ReadLoFile(Name))
     {
-        Log.Level(LOGE) << "Unable to read ?lo file" << EOL;
-        Log.Level(LOGD) << "Name == " << Name << EOL;
-        return TRUE;
+        Log.Level(LOGE) << "Unable to read ?lo file " << Name << EOL;
+        return;
     }
 
-    ind = 0;
+    Changed = false;
 
-    while(LoFile[ind] != 0)
+    for(ind = 0; LoFile[ind] != '\0'; ind += strlen(&LoFile[ind]) + 1)
     {
-        if(LoFile[ind] != '~')
+        if(LoFile[ind] != '^' ||
+                fsCompareName(&LoFile[ind], "*.[Pp][Kk][Tt]") == 0)
         {
-            if(LoFile[ind] == '^' || LoFile[ind] == '#')
-            {
-                ind++;
-            }
-
-            if(_FileInAPKT(&LoFile[ind]) &&
-                    DoRepackFile(&LoFile[ind]) == UNPACK_OK)
-            {
-                DelFromLo(&LoFile[ind]);
-            }
+            continue;
         }
 
-        while(LoFile[ind] != '\0')
+        rc = DoRepackFile(&LoFile[ind + 1]);
+
+        if(rc == UNPACK_OK)
         {
-            ind++;
+            LoFile[ind] = '~';
         }
-        ind++;
+
+        if(rc == UNPACK_OK || rc == UNPACK_SKIP)
+        {
+            Changed = true;
+        }
     }
 
-    if(!SaveLoFile(Name))
+    if(Changed && !SaveLoFile(Name))
     {
-        Log.Level(LOGE) << "Unable to save ?lo file" << EOL;
-        Log.Level(LOGD) << "Name == " << Name << EOL;
-        return TRUE;
+        Log.Level(LOGE) << "Unable to save ?lo file " << Name << EOL;
     }
-
-    return TRUE;
-} // DoRepackAPKT
+} // DoRepackLo
 
 int DoRepackBundle(char * Name)
 {
@@ -1598,8 +1506,11 @@ int DoRepackBundle(char * Name)
             BadPkt(Name);
         }
     }
+    else
+    {
+        DoRepackLo(Name);
+    }
 
-    DoRepackAPKT(Name);
     unlink(Buff);
     return TRUE;
 } // DoRepackBundle
@@ -1652,33 +1563,6 @@ int DoRepackDir(char * Name)
         return TRUE;
     }
 
-    Log.Level(LOGD) << "Unpack dir " << Name << " by mask *.?ut" << EOL;
-    dd = opendir(dirslashbug(Name));
-
-    if(dd != NULL)
-    {
-        while((ff = readdir(dd)) != NULL)
-        {
-            if(fsCompareName(ff->d_name, "*.?[Uu][Tt]") != 0)
-            {
-                RSTRLCPY(fdir, Name, BUFF_SIZE);
-                RSTRLCAT(fdir, ff->d_name, BUFF_SIZE);
-
-                if(stat(fdir, &statb) == 0 && S_ISREG(statb.st_mode))
-                {
-                    DoRepackBundle(fdir);
-                }
-            }
-        }
-        closedir(dd);
-    }
-
-    if(APktDir == NULL)
-    {
-        return TRUE;
-    }
-
-    Log.Level(LOGD) << "Unpack dir " << Name << " by mask *.?lo" << EOL;
     dd = opendir(dirslashbug(Name));
 
     if(dd == NULL)
@@ -1688,7 +1572,8 @@ int DoRepackDir(char * Name)
 
     while((ff = readdir(dd)) != NULL)
     {
-        if(fsCompareName(ff->d_name, "*.?[Ll][Oo]") != 0)
+        if(fsCompareName(ff->d_name, "*.?[Uu][Tt]") != 0 ||
+                fsCompareName(ff->d_name, "*.?[Ll][Oo]") != 0)
         {
             RSTRLCPY(fdir, Name, BUFF_SIZE);
             RSTRLCAT(fdir, ff->d_name, BUFF_SIZE);

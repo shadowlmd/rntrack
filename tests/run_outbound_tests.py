@@ -1186,6 +1186,97 @@ def unpack_bad_packets(w):
 
 
 @test
+def unpack_lo_packets(w):
+    """Unpack: packets are found by ?LO wherever they are: APktDir may be
+    changed or removed after they were made. ?LO without packets is not
+    changed."""
+    for d in ("apkt", "apkt" + os.sep, "other", None):
+        for x in ("out", "netmail", "files", "apkt", "other"):
+            shutil.rmtree(x, ignore_errors=True)
+        os.makedirs("apkt")
+        os.makedirs("other")
+        attach_files("files/a.zip")
+        attach_msg("files/a.zip", "FLAGS KFS")
+        run(scan("Route Hold 2:5030/1"), head='APktDir: "apkt"\n')
+        check(len(files_in("apkt")) == 1 and rp.netmail() == [], "routed")
+        os.makedirs("out", exist_ok=True)
+        keep = b"~sent.zip\nx.zip\n#apkt.pkt.zip\n"
+        for n, data in (("13a60002.flo", b""), ("13a60003.clo", keep)):
+            with open("out/" + n, "wb") as f:
+                f.write(data)
+        unpack_run(head='APktDir: "%s"\n' % d if d else "")
+        what = "APktDir %r: " % d
+        check(subjects() == ["files/a.zip"], what + "got %r" % subjects())
+        check(any("KFS" in c for c in rp.netmail()[0]["ctrl"]), what + "KFS")
+        check(files_in("apkt") == [], what + "packet removed")
+        check(sorted(files_in("out")) == ["13a60002.flo", "13a60003.clo"],
+              what + "outbound %r" % files_in("out"))
+        check(read("out/13a60002.flo") == b"", what + "poll is kept")
+        check(read("out/13a60003.clo") == keep, what + "?LO is not changed")
+
+
+@test
+def unpack_lo_marks(w):
+    """Unpack: only lines with ^ are packets of RNtrack."""
+    lo = ["pkts/1.pkt", "#pkts/2.pkt", "~pkts/3.pkt", "^pkts/4.PKT",
+          "^pkts/5.zip"]
+    data = {}
+    for n in (1, 2, 3, 4):
+        name = "pkts/%d.%s" % (n, "PKT" if n == 4 else "pkt")
+        data[name] = rp.pkt_write(name, [rp.pkt_msg("m%d" % n)])
+    attach_files("pkts/5.zip")
+    os.makedirs("out")
+    with open("out/13a60001.hlo", "w") as f:
+        f.write("\n".join(lo) + "\n")
+    unpack_run()
+    check(subjects() == ["m4"], "got %r" % subjects())
+    check(sorted(files_in("pkts")) == ["1.pkt", "2.pkt", "3.pkt", "5.zip"],
+          "files %r" % files_in("pkts"))
+    check(lo_lines("out/13a60001.hlo") == [lo[0], lo[1], lo[4]], "?LO %r" %
+          lo_lines("out/13a60001.hlo"))
+
+
+@test
+def unpack_filebox(w):
+    """Unpack: an attach from a file box is unpacked, its file is found in the
+    box, and the next Route to the same box does not damage it."""
+    head = 'FileBoxDir: "fbox"\nUseFileBoxes\n'
+    box = "fbox/2.5030.1.0"
+    for kfs in (False, True):
+        for x in ("out", "netmail", "files", "fbox"):
+            shutil.rmtree(x, ignore_errors=True)
+        os.makedirs("fbox")
+        attach_files("files/a.zip")
+        attach_msg("files/a.zip", *(["FLAGS KFS"] if kfs else []))
+        what = "KFS %s: " % kfs
+        for _ in range(2):
+            run(scan("Route Hold 2:5030/1"), head=head)
+            got = files_in(box)
+            check(rp.netmail() == [] and len(got) == 2 and "a.zip" in got,
+                  what + "routed %r" % got)
+            check(read(box + "/a.zip") == b"files/a.zip", what + "the file")
+            unpack_run(head=head)
+            check([x.replace("\\", "/") for x in subjects()] ==
+                  [box + "/a.zip"], what + "got %r" % subjects())
+            check(any("KFS" in c for c in rp.netmail()[0]["ctrl"]) == kfs,
+                  what + "the flag")
+            check(files_in(box) == ["a.zip"] and files_in("out") == [],
+                  what + "left %r %r" % (files_in(box), files_in("out")))
+            check(read(box + "/a.zip") == b"files/a.zip", what + "the file")
+
+
+@test
+def attach_to_itself(w):
+    """CopyAttach and MoveAttach to the directory where the file is."""
+    for action in ("CopyAttach", "MoveAttach"):
+        attach_files("files/a.zip")
+        attach_msg("files/a.zip")
+        run(scan(action + ' "files"'))
+        check(os.path.exists("files/a.zip") and
+              read("files/a.zip") == b"files/a.zip", action + ": file is kept")
+
+
+@test
 def unpack_keeps_files_in_apktdir(w):
     """An attached file which lies in APktDir is not a packet."""
     head = 'APktDir: "apkt"\nBadPackets: Delete\n'
