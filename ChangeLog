@@ -33,8 +33,9 @@
   Outbound has a dot, packets of other zones if Outbound is set without a path
 # Unpack: BadPackets is applied to bad packets in the Outbound. Before, they
   were always left there
-# add StripPathInPKT (no parameters): remove the path of attached files from
-  the subject of messages when they are packed
+! StripPathInPKT (remove the path of attached files from the subject of
+  messages when they are packed) did not work: the config parser did not know
+  this word, and the setting was not used anywhere
 ! if *.MSG, a packet or ?LO can not be written (e.g. the disk is full), the
   original message is not deleted
 ! packets without the terminating zero word (e.g. from D'Bridge 4) are
