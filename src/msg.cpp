@@ -745,10 +745,9 @@ void cMSG::Normalise(void)
             else if(stricmp(Klu->Name(), " * Origin:") == 0)
             {
                 CHP = 31525;
-                tmt    = Klu->Body() != NULL ? Klu->Body() : (char *)"";
-                Origin = (char *)malloc(strlen(tmt) + 200);
+                Origin = (char *)malloc(strlen(Klu->Body()) + 200);
                 CheckMem(Origin);
-                strcpy(Origin, tmt);
+                strcpy(Origin, Klu->Body());
                 tmt = strrchr(Origin, '(');
                 CHP = 31526;
 
@@ -1176,18 +1175,17 @@ void cMSG::Recode(char * RecodeTable)
         }
     }
 
-    // Recode the strings only, so that the terminating zero is kept
-    for(i = 0; i < 72 && _Subject[i] != '\0'; i++)
+    for(i = 0; i < 72; i++)
     {
         _Subject[i] = RecodeTable[(unsigned char)_Subject[i]];
     }
 
-    for(i = 0; i < 36 && _FromName[i] != '\0'; i++)
+    for(i = 0; i < 36; i++)
     {
         _FromName[i] = RecodeTable[(unsigned char)_FromName[i]];
     }
 
-    for(i = 0; i < 36 && _ToName[i] != '\0'; i++)
+    for(i = 0; i < 36; i++)
     {
         _ToName[i] = RecodeTable[(unsigned char)_ToName[i]];
     }

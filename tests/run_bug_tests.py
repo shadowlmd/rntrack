@@ -271,11 +271,12 @@ def pkt_password_after_eacces(w):
     os.makedirs("pktin")
     for n in ("1.pkt", "2.pkt"):
         rp.pkt_write("pktin/" + n, [rp.pkt_msg(n)])
-    msg_create("net1", 1, H_LOCAL, "x")
-    os.chmod("net1/1.msg", 0)
-    log = run('ScanDir: "net1"\n' + ALL + 'Action: Ignore\n'
+    os.makedirs("closed", 0)
+    msg_create("net1", 1, H_LOCAL | ro.H_FILE, "closed/a.zip")
+    log = run('ScanDir: "net1"\n' + ALL + 'Action: DeleteAttach\n'
               'ScanDir: "#pktin"\n' + ALL + 'Action: Copy "netmail"\n',
               head='Password: "SECRET" 2:5030/1\n')
+    os.chmod("closed", 0o755)
     check(log.count("Wrong password") == 2 and rp.netmail() == [],
           "packets without the password are rejected:\n" + log)
 
@@ -283,6 +284,55 @@ def pkt_password_after_eacces(w):
 # --------------------------------------------------------------------------
 # Actions
 # --------------------------------------------------------------------------
+
+def run_limited(body, size):
+    """Run RNtrack so that it can not write files longer than size: the same
+    error as on a full disk."""
+    def limit():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
+
+    with open("rntrack.cfg", "w") as f:
+        f.write('Address: 2:5030/1997\nSysopName: "Tester"\n'
+                'LogFile: "rntrack.log"\nLogLevel: 2\nOutbound: "out"\n' + body)
+    rt.launch(preexec_fn=limit)
+    with open("rntrack.log") as f:
+        return f.read()
+
+
+def msg_big(size):
+    msg_create("netmail", 1, H_LOCAL, "one")
+    with open("netmail/1.msg", "r+b") as f:
+        f.seek(190)
+        f.write((b"Text line\r" * (size // 10)) + b"\0")
+
+
+@test
+def msg_write_error(w):
+    """An error writing *.MSG, at once or when the file is closed: a part of
+    the message is not left, the original is kept."""
+    rt.unix_only("limit of the file size")
+    for size, limit in ((3000, 2000), (30000, 16384)):
+        msg_big(size)
+        orig = ro.read("netmail/1.msg")
+        os.makedirs("other", exist_ok=True)
+        run_limited(scan('Move "other"'), limit)
+        check(os.listdir("other") == [], "%d: no part of the message" % size)
+        check(ro.read("netmail/1.msg") == orig, "%d: message is kept" % size)
+
+
+@test
+def pkt_write_error(w):
+    """The same for a packet: the message is not deleted."""
+    rt.unix_only("limit of the file size")
+    for size, limit in ((3000, 2000), (30000, 16384)):
+        msg_big(size)
+        orig = ro.read("netmail/1.msg")
+        os.makedirs("out", exist_ok=True)
+        run_limited(scan("Route Hold 2:5030/1"), limit)
+        check(os.path.exists("netmail/1.msg") and
+              ro.read("netmail/1.msg") == orig, "%d: message is kept" % size)
+
 
 @test
 def lo_write_error(w):
@@ -454,7 +504,7 @@ def perl_kludge_is_not_code(w):
     """The text of a kludge is passed to the script as data: it can not run
     Perl code."""
     if not has_perl():
-        return
+        raise rt.Skip("Perl only")
     evil = "x\\'); open(F,q(>PWNED)); close(F); #"
     with open("s.pl", "w") as f:
         f.write("sub show { open(my $f, '>', 'out.txt'); "
@@ -472,7 +522,7 @@ def perl_kludge_is_not_code(w):
 def perl_long_kludge(w):
     """A kludge of any length is passed to the script."""
     if not has_perl():
-        return
+        raise rt.Skip("Perl only")
     long = "L" * 20000
     with open("s.pl", "w") as f:
         f.write("sub show { open(my $f, '>', 'out.txt'); "
@@ -489,7 +539,7 @@ def perl_update_longer_body(w):
     """Update() with a text longer than the original one and for a message
     without text."""
     if not has_perl():
-        return
+        raise rt.Skip("Perl only")
     with open("s.pl", "w") as f:
         f.write("sub grow { $FMSG{'Body'} = 'Z' x 50000; "
                 "$FMSG{'AreaName'} = 'a' x 300; Update(); return 1; }\n1;\n")

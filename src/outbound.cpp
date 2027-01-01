@@ -497,8 +497,7 @@ int ReadLoFile(char * Name)
 
     if(fh == NULL)
     {
-        free(LoFile);
-        LoFile = NULL;
+        FreeLoFile();
         return FALSE;
     }
 
@@ -543,8 +542,7 @@ int SaveLoFile(char * Name)
 
     if(LoFile[0] == '\0')
     {
-        free(LoFile);
-        LoFile = NULL;
+        FreeLoFile();
         return TRUE;
     }
 
@@ -561,8 +559,7 @@ int SaveLoFile(char * Name)
 
     if(fh == NULL)
     {
-        free(LoFile);
-        LoFile = NULL;
+        FreeLoFile();
         return FALSE;
     }
 

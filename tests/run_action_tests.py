@@ -69,7 +69,7 @@ def call_args(cmd, rc=0):
 # Subjects which run a command or change the arguments if a shell is used
 HOSTILE = ["hi; touch PWNED", "$(touch PWNED)", "`touch PWNED`",
            "a'b\"c & touch PWNED | cat > PWNED2", "x' ; touch PWNED ; '",
-           'x" ; touch PWNED ; "', "x\\", 'x\\" & echo 1 > PWNED & "',
+           'x" ; touch PWNED ; "', "x\\", "a b\\", 'x\\" & echo 1 > PWNED & "',
            "a & echo 1 > PWNED", "%PATH% %CMDCMDLINE:~-1% & echo 1 > PWNED",
            "^& echo 1 > PWNED", "-rf * ~ $HOME", "two  spaces ", "@FromName"]
 

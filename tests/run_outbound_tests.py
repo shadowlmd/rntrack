@@ -279,6 +279,27 @@ def route_busy_flags_long(w):
 
 
 @test
+def route_path_near_limit(w):
+    """An Outbound so long that only the names of packets are over the limit
+    of a path: no buffer is overrun."""
+    rt.unix_only("longer than MAX_PATH")
+    for size in (4040, 4060, 4075, 4090):
+        d = "out/" + "/".join(["d" * 200] * 21)
+        msg_create("netmail", 1, H_LOCAL, "hello")
+        with open("rntrack.cfg", "w") as f:
+            f.write('Address: 2:5030/1997\nSysopName: "T"\nLogFile: "l.log"\n'
+                    'Outbound: "%s"\n' % (d[:size - 1] + "e") +
+                    scan("Route Hold 2:5030/1.5"))
+        res = rt.launch()
+        check("AddressSanitizer" not in res.stderr and res.returncode >= 0,
+              "%d: %s" % (size, res.stderr[-2000:]))
+        check(os.path.exists("netmail/1.msg") !=
+              any(f.endswith(".hut") for f in files_in("out")),
+              "%d: the message is in the base or in the packet" % size)
+        shutil.rmtree("out", ignore_errors=True)
+
+
+@test
 def route_ignore_bsy(w):
     """IgnoreBSY: the busy flag is neither checked nor created."""
     msg_create("netmail", 1, H_LOCAL, "hello")

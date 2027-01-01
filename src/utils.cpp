@@ -400,7 +400,6 @@ int ExecP(char ** Argv)
     int Status;
     pid_t Pid;
 
-    fflush(stdout);
     Pid = fork();
 
     if(Pid == 0)
@@ -471,7 +470,6 @@ int ExecP(char ** Argv)
     }
 
     Quoted[i] = NULL;
-    fflush(stdout);
     rc = spawnvp(P_WAIT, Name, Quoted);
     FreeCommand(Quoted);
     free(Name);

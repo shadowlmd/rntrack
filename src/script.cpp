@@ -183,11 +183,7 @@ XSdEfInE(perl_Update)
         str = SvPV(*tmt, n_a);
 
         // The new text may be longer than the old one
-        if(CurrMsg->_Body != NULL)
-        {
-            free(CurrMsg->_Body);
-        }
-
+        free(CurrMsg->_Body);
         CurrMsg->SetBody(str, n_a);
         CurrMsg->fEmpty = (CurrMsg->_Body[0] == '\0') ? 1 : 0;
     }

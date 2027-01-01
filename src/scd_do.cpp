@@ -145,26 +145,29 @@ void MakeToName(cMSG & m, char * s, char * t)
 
     CHP = 4;
 
-    // No name in the mask means the name of the message
-    if(s == NULL || strcmp(s, "*") == 0)
+    if(s != NULL && strcmp(s, "*") == 0)
     {
         CopyMsgField(t, 36, m._ToName, (size_t)-1, Name, NULL);
         return;
     }
 
-    if(strcmp(s, FROMMASK_CHAR) == 0)
+    if(s != NULL && strcmp(s, FROMMASK_CHAR) == 0)
     {
         CopyMsgField(t, 36, m._FromName, (size_t)-1, Name, NULL);
         return;
     }
 
-    if(strcmp(s, TOMASK_CHAR) == 0)
+    if(s != NULL && strcmp(s, TOMASK_CHAR) == 0)
     {
         CopyMsgField(t, 36, m._ToName, (size_t)-1, Name, NULL);
         return;
     }
 
-    CopyMsgField(t, 36, s, (size_t)-1, Name, NULL);
+    if(s != NULL)
+    {
+        CopyMsgField(t, 36, s, (size_t)-1, Name, NULL);
+        return;
+    }
 } // MakeToName
 
 void MakeFromName(cMSG & m, char * s, char * t)
@@ -173,26 +176,29 @@ void MakeFromName(cMSG & m, char * s, char * t)
 
     CHP = 5;
 
-    // No name in the mask means the name of the message
-    if(s == NULL || strcmp(s, "*") == 0)
+    if(s != NULL && strcmp(s, "*") == 0)
     {
         CopyMsgField(t, 36, m._FromName, (size_t)-1, Name, NULL);
         return;
     }
 
-    if(strcmp(s, FROMMASK_CHAR) == 0)
+    if(s != NULL && strcmp(s, FROMMASK_CHAR) == 0)
     {
         CopyMsgField(t, 36, m._FromName, (size_t)-1, Name, NULL);
         return;
     }
 
-    if(strcmp(s, TOMASK_CHAR) == 0)
+    if(s != NULL && strcmp(s, TOMASK_CHAR) == 0)
     {
         CopyMsgField(t, 36, m._ToName, (size_t)-1, Name, NULL);
         return;
     }
 
-    CopyMsgField(t, 36, s, (size_t)-1, Name, NULL);
+    if(s != NULL)
+    {
+        CopyMsgField(t, 36, s, (size_t)-1, Name, NULL);
+        return;
+    }
 } // MakeFromName
 
 void PrepareMsg(cMSG & s, cMSG & d, NormalMask * _Mask)
