@@ -239,8 +239,8 @@ def msg_disappeared(w):
     skipped, the next ones are processed."""
     for n, s in ((1, "one"), (2, "two"), (3, "three")):
         msg_create("netmail", n, H_LOCAL, s)
-    log = run(scan('Call "%s netmail/2.msg"' %
-                   ("del" if rt.is_win() else "rm -f")) +
+    log = run(scan('Call "%s"' % ("cmd /c del netmail\\2.msg" if rt.is_win()
+                                 else "rm -f netmail/2.msg")) +
               'Action: Display "Subj: @Subject."\n')
     check("Subj: one." in log and "Subj: three." in log and
           "netmail/2.msg has disappeared" in log, "log:\n" + log)

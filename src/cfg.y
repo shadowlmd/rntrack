@@ -1471,6 +1471,9 @@ AAppendToFile : _APPENDTOFILE _STRING _STRING {
               ;
 
 ACall : _CALL _STRING _STRING _STRING {
+           if (CheckCommand($<ch>4) != 0) {
+              YYABORT;
+           }
            act->_Act = ACT_CALL;
            act->_Tpl = new Template();
            if (!act->_Tpl->Set($<ch>2)) {
@@ -1484,6 +1487,9 @@ ACall : _CALL _STRING _STRING _STRING {
            act->_TplName = strdup($<ch>4);
       }
       | _CALL _STRING {
+           if (CheckCommand($<ch>2) != 0) {
+              YYABORT;
+           }
            act->_Act = ACT_CALL;
            act->_TplName = strdup($<ch>2);
       }

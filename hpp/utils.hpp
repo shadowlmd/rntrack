@@ -51,7 +51,9 @@ int DirExists(char * ptr);
 int FileCopy(char * Dst, char * Src);
 int FileMove(char * Dst, char * Src);
 FILE * fcopen(const char * Name, const char * Mode);
-int ExecP(char * Name);
+int SplitCommand(const char * Cmd, char ** & Argv, char * Shell = NULL);
+void FreeCommand(char ** Argv);
+int ExecP(char ** Argv);
 int SetSemaphore(void);
 int ReleaseSemaphore(void);
 

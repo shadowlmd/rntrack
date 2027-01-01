@@ -296,6 +296,38 @@ void PrepareMsg(cMSG & s, cMSG & d, NormalMask * _Mask)
     }
 } // PrepareMsg
 
+// Runs the program of the Action Call. The command is split into arguments
+// before the macros are expanded, and no shell is used: the text of a message
+// is always a part of one argument and can not run other commands.
+static int CallProgram(cMSG & m, const char * Cmd)
+{
+    char ** Argv;
+    char * tmt;
+    int i, rc;
+
+    // The command is checked when the config is read
+    if(SplitCommand(Cmd, Argv) <= 0)
+    {
+        return -1;
+    }
+
+    Log.Level(LOGI) << "Execute program";
+
+    for(i = 0; Argv[i] != NULL; i++)
+    {
+        tmt = StrAsTpl(m, Argv[i]);
+        CheckMem(tmt);
+        free(Argv[i]);
+        Argv[i] = tmt;
+        Log.Level(LOGI) << " " << tmt;
+    }
+    Log.Level(LOGI) << EOL;
+
+    rc = ExecP(Argv);
+    FreeCommand(Argv);
+    return rc;
+} // CallProgram
+
 bool Action::Do(MSGBASE & b, cMSG & m)
 {
     char * tmt;
@@ -826,8 +858,6 @@ bool Action::Do(MSGBASE & b, cMSG & m)
 
     case ACT_CALL:
         m.Normalise();
-        tmt = StrAsTpl(m, _TplName);
-        Log.Level(LOGI) << "Execute program " << tmt << EOL;
 
         if(_Tpl != NULL)
         {
@@ -836,20 +866,18 @@ bool Action::Do(MSGBASE & b, cMSG & m)
 
             if(!_Tpl->Parse())
             {
-                free(tmt);
                 return FALSE;
             }
 
             if(!_Tpl->Save(_OutDir, 1))
             {
-                free(tmt);
                 return FALSE;
             }
 
             _Tpl->Clean();
         }
 
-        rcc = ExecP(tmt);
+        rcc = CallProgram(m, _TplName);
 
         if(_OutDir != NULL)
         {
@@ -858,7 +886,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
 
         if(rcc < 0)
         {
-            Log.Level(LOGE) << "Error executing " << tmt << EOL;
+            Log.Level(LOGE) << "Error executing " << _TplName << EOL;
         }
         else
         {
@@ -866,7 +894,6 @@ bool Action::Do(MSGBASE & b, cMSG & m)
                             EOL;
         }
 
-        free(tmt);
         break;
 
     case ACT_ROUTE:

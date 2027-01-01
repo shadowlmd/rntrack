@@ -124,7 +124,9 @@ def win_before():
         if name.endswith((".cfg", ".inc")):
             with open(name, encoding="latin-1", newline="") as f:
                 cfg = f.read()
-            cfg = re.sub(r'"[^"\n]*"', lambda m: m.group(0).replace("/", "\\"),
+            # except options of programs (cmd /c)
+            cfg = re.sub(r'"[^"\n]*"',
+                         lambda m: re.sub(r"(?<! )/|/(?!\w )", r"\\", m.group(0)),
                          cfg)
             with open(name, "w", encoding="latin-1", newline="") as f:
                 f.write(cfg)

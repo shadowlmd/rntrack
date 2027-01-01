@@ -858,6 +858,42 @@ int SetSoftCheckInNodelists(void)
 
 // --------------------------------------------------------------------
 
+// Checks the command of the Action Call: it is run without a shell
+int CheckCommand(const char * Cmd)
+{
+    char Buff[128];
+    char ** Argv;
+    char Shell;
+    int Count;
+
+    Shell = '\0';
+    Count = SplitCommand(Cmd, Argv, &Shell);
+
+    if(Count > 0)
+    {
+        FreeCommand(Argv);
+        return 0;
+    }
+
+    if(Count == 0)
+    {
+        FreeCommand(Argv);
+        yyerror("Empty command.");
+    }
+    else if(Shell != '\0')
+    {
+        sprintf(Buff, "Programs are run without a shell, '%c' does not work "
+                "here. Put the command into a script.", Shell);
+        yyerror(Buff);
+    }
+    else
+    {
+        yyerror("Unclosed quote in the command.");
+    }
+
+    return -1;
+} // CheckCommand
+
 int SetAPktDir(char * tmt)
 {
     char Buff[PATH_BUFF_SIZE];

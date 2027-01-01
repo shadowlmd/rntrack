@@ -43,7 +43,12 @@ all: test
 
 # ---- RNtrack variants -----------------------------------------------------
 
-RNT_MAKE = mkdir -p $(dir $@) && $(MAKE) -s -C $(dir $@) -f $(MAKEFILE_LNX) \
+# The makefiles of RNtrack do not track headers and included sources (scd_do.cpp),
+# so everything is rebuilt if any of them is newer than the program
+REBUILD = $(if $(shell find $(ROOTDIR)/src $(ROOTDIR)/hpp $(SMAPIDIR) \
+                       -newer $@ 2>/dev/null | head -n 1),-B)
+
+RNT_MAKE = mkdir -p $(dir $@) && $(MAKE) -s $(REBUILD) -C $(dir $@) -f $(MAKEFILE_LNX) \
            ROOTDIR=$(ROOTDIR) DEBUG=1 rntrack
 
 $(BUILDDIR)/normal/rntrack:
@@ -59,12 +64,13 @@ $(BUILDDIR)/clang/rntrack:
 	$(RNT_MAKE) USE_CLANG=1
 
 $(BUILDDIR)/$(MINGW)/rntrack_w32.exe:
-	mkdir -p $(dir $@) && $(MAKE) -s -C $(dir $@) \
+	mkdir -p $(dir $@) && $(MAKE) -s $(REBUILD) -C $(dir $@) \
 	    -f $(ROOTDIR)/MakeFiles/mingw32/Makefile ROOTDIR=$(ROOTDIR) \
 	    TERM=msys CC=$(MINGW)-g++ smapi_CC=$(MINGW)-gcc
+	$(MINGW)-gcc -O2 -Wall -o $(dir $@)args.exe args.c
 
 c98:
-	mkdir -p $(BUILDDIR)/c98 && $(MAKE) -s -C $(BUILDDIR)/c98 \
+	mkdir -p $(BUILDDIR)/c98 && $(MAKE) -s -B -C $(BUILDDIR)/c98 \
 	    -f $(MAKEFILE_LNX) ROOTDIR=$(ROOTDIR) DEBUG=1 \
 	    CC="g++ -std=gnu++98 -pedantic -Wno-long-long" rntrack
 

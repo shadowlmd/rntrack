@@ -4137,6 +4137,10 @@ yyreduce:
     case 298:
 
     {
+        if (CheckCommand((yyvsp[0].ch)) != 0)
+        {
+            YYABORT;
+        }
         act->_Act = ACT_CALL;
         act->_Tpl = new Template();
         if (!act->_Tpl->Set((yyvsp[-2].ch)))
@@ -4156,6 +4160,10 @@ yyreduce:
     case 299:
 
     {
+        if (CheckCommand((yyvsp[0].ch)) != 0)
+        {
+            YYABORT;
+        }
         act->_Act = ACT_CALL;
         act->_TplName = strdup((yyvsp[0].ch));
     }
