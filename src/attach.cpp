@@ -225,58 +225,47 @@ int _AddToFboxLo(char * Buff)
     return TRUE;
 }
 
-int _DelFromLo(char * Buff)
-{
-    DelFromLo(FullName(Buff));
-    return TRUE;
-}
-
-// Adds to the new subject a name with which RNtrack finds the file from ?LO.
-int _FindInLo(char * Buff)
+// Takes the file from ?LO and adds to the new subject a name with which RNtrack
+// finds it: the same one if possible.
+int _TakeFromLo(char * Buff)
 {
     char Name[PATH_BUFF_SIZE];
     char * Path;
-
-    Path = FindInLo(FullName(Buff), strchr(Buff, PATHDELIMC) != NULL);
-
-    if(Path == NULL)
-    {
-        return FALSE;
-    }
+    char Mark;
 
     RSTRLCPY(Name, Buff, BUFF_SIZE);
+    Path = TakeFromLo(FullName(Buff));
+    Mark = '\0';
 
-    if(stricmp(FullName(Name), Path) != 0)
+    if(Path != NULL)
     {
-        RSTRLCPY(Name, BaseName(Path), BUFF_SIZE);
+        if(*Path == '^' || *Path == '#')
+        {
+            Mark = *Path++;
+        }
+
+        if(stricmp(FullName(Name), Path) != 0)
+        {
+            RSTRLCPY(Name, BaseName(Path), BUFF_SIZE);
+        }
+
+        if(stricmp(FullName(Name), Path) != 0)
+        {
+            RSTRLCPY(Name, Path, BUFF_SIZE);
+        }
     }
 
-    if(stricmp(FullName(Name), Path) != 0)
-    {
-        RSTRLCPY(Name, Path, BUFF_SIZE);
-    }
-
-    // IgnoreAttachPath does not allow to use the path
-    if(stricmp(FullName(Name), Path) != 0 ||
-            strlen(NewSubj) + strlen(Name) + 1 > 72)
-    {
-        return FALSE;
-    }
-
-    // The flags of the message are common for all its files
-    if(NewSubj[0] == '\0')
-    {
-        LoMark = MarkInLo(Path);
-    }
-    else if(LoMark != MarkInLo(Path))
+    if(strlen(NewSubj) + strlen(Name) + 1 > 72)
     {
         return FALSE;
     }
 
+    // The flags are common for all files of the message
+    LoMark = (NewSubj[0] == '\0' || Mark == LoMark) ? Mark : '\0';
     strcat(NewSubj, Name);
     strcat(NewSubj, " ");
     return TRUE;
-} // _FindInLo
+} // _TakeFromLo
 
 int _ChangePath(char * Buff)
 {
@@ -623,19 +612,13 @@ int AddFboxAttachToLo(cMSG & m, char * path)
     return ForAllFiles(&_AddToFboxLo, m);
 }
 
-int DelAttachFromLo(cMSG & m)
-{
-    return ForAllFiles(&_DelFromLo, m);
-}
-
-// Checks that the files of the unpacked message are in ?LO and RNtrack finds
-// them there. The path in the subject is changed only if it is necessary. What
-// to do with the files after sending is taken from ?LO too.
-int FindAttachInLo(cMSG & m)
+// Takes the files of the unpacked message from ?LO. Changes the subject if
+// RNtrack would not find them by it, and sets KFS and TFS as ?LO says.
+int TakeAttachFromLo(cMSG & m)
 {
     memset(NewSubj, 0, 73);
 
-    if(!ForAllFiles(&_FindInLo, m))
+    if(!ForAllFiles(&_TakeFromLo, m))
     {
         return FALSE;
     }
@@ -644,7 +627,7 @@ int FindAttachInLo(cMSG & m)
     strcpy(m._Subject, NewSubj);
     m.fKFS = LoMark == '^';
     m.fTFS = LoMark == '#';
-    return AttachExists(m);
+    return TRUE;
 }
 
 int DeleteAttach(cMSG & m)

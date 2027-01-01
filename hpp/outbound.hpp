@@ -63,8 +63,7 @@ public:
 void LogTraffic(cMSG & m, FA & ToAddr);
 int AddToLo(char * Txt);
 int DelFromLo(char * Txt);
-char * FindInLo(char * Path, bool Exact);
-char MarkInLo(char * Path);
+char * TakeFromLo(char * Path);
 int InitOutbound(void);
 int DoRepack(void);
 char * MakeAPktName(char * path);
