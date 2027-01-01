@@ -4,7 +4,7 @@
 ! - Bug fixed
 # - Added feature or changes
 
-2.5.0 2027-01-02 (tag "v2.5.0")
+2.5.0 2027-01-01 (tag "v2.5.0")
 -------------------------------
 # INCOMPATIBLE: Action Call runs the program directly, without a shell.
   Before, the text of a message (@Subject, @FromName and so on) could run any
