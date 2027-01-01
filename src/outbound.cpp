@@ -366,7 +366,29 @@ int AddToLo(char * Txt)
     return TRUE;
 } // AddToLo
 
-// ?LO before the packet is unpacked
+static size_t GetLoSize(void)
+{
+    size_t Size;
+
+    for(Size = 0; LoFile[Size] != '\0'; Size += strlen(&LoFile[Size]) + 1)
+    {}
+
+    return Size + 1;
+}
+
+static char * CopyLo(void)
+{
+    size_t Size;
+    char * Copy;
+
+    Size = GetLoSize();
+    Copy = (char *)malloc(Size);
+    CheckMem(Copy);
+    memcpy(Copy, LoFile, Size);
+    return Copy;
+}
+
+// ?LO before its packets are unpacked
 static char * LoOrig = NULL;
 
 // Takes the first line with this file (or any file with its name) which is not
@@ -1228,7 +1250,7 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
 } // UnpackOneMsg
 
 // Writes back the packet with skipped messages only
-static UnpackRc WriteKept(char * Name, char * Pkt, size_t Size)
+static bool WriteKept(char * Name, char * Pkt, size_t Size)
 {
     FILE * fh;
     bool ok;
@@ -1246,10 +1268,9 @@ static UnpackRc WriteKept(char * Name, char * Pkt, size_t Size)
     if(!ok)
     {
         Log.Level(LOGE) << "Error writing " << Name << EOL;
-        return UNPACK_ERROR;
     }
 
-    return UNPACK_SKIP;
+    return ok;
 } // WriteKept
 
 // Unpacks a packet to TempMail and takes its files from ?LO, which has to be
@@ -1259,7 +1280,7 @@ static UnpackRc DoRepackFile(char * Name)
 {
     char * tmt, * tmt2;
     char * Msg, * Kept;
-    char * LoPrev;
+    char * LoStart, * LoPrev;
     FILE * fh;
     long PktSize;
     size_t LoSize;
@@ -1319,19 +1340,11 @@ static UnpackRc DoRepackFile(char * Name)
     fclose(fh);
     tmt += sizeof(tPKTH);
 
-    for(LoSize = 0; LoFile[LoSize] != '\0'; LoSize++)
-    {
-        LoSize += strlen(&LoFile[LoSize]);
-    }
-
-    LoSize++;
-    LoOrig = (char *)malloc(LoSize);
-    CheckMem(LoOrig);
-    memcpy(LoOrig, LoFile, LoSize);
-    LoPrev = (char *)malloc(LoSize);
-    CheckMem(LoPrev);
-    Kept = tmt;
-    rc   = UNPACK_OK;
+    LoSize  = GetLoSize();
+    LoStart = CopyLo();
+    LoPrev  = CopyLo();
+    Kept    = tmt;
+    rc      = UNPACK_OK;
 
     while(rc == UNPACK_OK && tmt < tmt2 + PktSize && *tmt == '\2')
     {
@@ -1358,7 +1371,7 @@ static UnpackRc DoRepackFile(char * Name)
 
     if(rc == UNPACK_OK && Kept != tmt2 + sizeof(tPKTH))
     {
-        rc = WriteKept(Name, tmt2, Kept - tmt2);
+        rc = WriteKept(Name, tmt2, Kept - tmt2) ? UNPACK_SKIP : UNPACK_ERROR;
     }
     else if(rc == UNPACK_OK)
     {
@@ -1367,27 +1380,22 @@ static UnpackRc DoRepackFile(char * Name)
 
     if(rc == UNPACK_BAD || rc == UNPACK_ERROR)
     {
-        memcpy(LoFile, LoOrig, LoSize);
+        memcpy(LoFile, LoStart, LoSize);
     }
 
     free(LoPrev);
-    free(LoOrig);
+    free(LoStart);
     free(tmt2);
     return rc;
 } // DoRepackFile
 
-// Unpacks packets which are listed in ?LO. RNtrack always marks them with ^.
+// Unpacks packets which are listed in ?LO, which has to be read. RNtrack always
+// marks them with ^.
 static void DoRepackLo(char * Name)
 {
     int ind;
     bool Changed;
     UnpackRc rc;
-
-    if(!ReadLoFile(Name))
-    {
-        Log.Level(LOGE) << "Unable to read ?lo file " << Name << EOL;
-        return;
-    }
 
     Changed = false;
 
@@ -1477,15 +1485,17 @@ int DoRepackBundle(char * Name)
 
     close(bfh);
 
+    if(!ReadLoFile(Name))
+    {
+        Log.Level(LOGE) << "Unable to read ?lo file " << Name << EOL;
+        unlink(Buff);
+        return TRUE;
+    }
+
+    LoOrig = CopyLo();
+
     if(toupper((uchar)Name[strlen(Name) - 1]) == 'T')
     {
-        if(!ReadLoFile(Name))
-        {
-            Log.Level(LOGE) << "Unable to read ?lo file" << EOL;
-            unlink(Buff);
-            return TRUE;
-        }
-
         rc = DoRepackFile(Name);
 
         if((rc == UNPACK_OK || rc == UNPACK_SKIP) && !SaveLoFile(Name))
@@ -1511,6 +1521,7 @@ int DoRepackBundle(char * Name)
         DoRepackLo(Name);
     }
 
+    free(LoOrig);
     unlink(Buff);
     return TRUE;
 } // DoRepackBundle

@@ -1266,6 +1266,65 @@ def unpack_filebox(w):
 
 
 @test
+def unpack_same_file(w):
+    """Unpack: one file in two messages routed by RNtrack. Both get the path
+    and KFS whether they are in one packet or in different ones."""
+    apkt = 'APktDir: "apkt"\n'
+    strip = "StripPathInPKT\n"
+    fbox = 'FileBoxDir: "fbox"\nUseFileBoxes\n'
+    bad = []
+    for head in ("", strip, apkt, apkt + strip, fbox):
+        for kfs in (False, True):
+            for x in ("out", "netmail", "files", "apkt", "fbox"):
+                shutil.rmtree(x, ignore_errors=True)
+            os.makedirs("apkt")
+            os.makedirs("fbox")
+            attach_files("files/a.zip")
+            for n in (1, 2):
+                attach_msg("files/a.zip", *(["FLAGS KFS"] if kfs else []),
+                           num=n)
+            path = ("fbox/2.5030.1.0" if head == fbox else "files") + "/a.zip"
+            run(scan("Route Hold 2:5030/1"), head=head)
+            check(rp.netmail() == [], "routed")
+            unpack_run(head=head)
+            got = [(m["subj"].replace("\\", "/"),
+                    any("KFS" in c for c in m["ctrl"])) for m in rp.netmail()]
+            if got != [(path, kfs)] * 2 or files_in("out") or \
+                    files_in("apkt"):
+                bad.append("%r, KFS %s: %r %r" % (head, kfs, got,
+                                                  files_in("out")))
+    check(not bad, "\n".join(bad))
+
+
+@test
+def unpack_lo_bad_packet(w):
+    """Unpack: a packet of ?LO which is bad or has a skipped message does not
+    affect other packets of the same ?LO."""
+    for first in (False, True):
+        for skip in (False, True):
+            data = long_case()
+            os.unlink("out/13a60001.hut")
+            shutil.rmtree("apkt", ignore_errors=True)
+            good = rp.pkt_write("apkt/1.pkt", [pkt_attach("c.zip")])
+            left = rp.pkt_write("apkt/2.pkt", [
+                pkt_attach("a.zip b.zip", body="Long")] if skip else [
+                pkt_attach("files/x.zip"), rp.pkt_msg(None, raw=rp.BROKEN),
+                rp.pkt_msg("m3")])
+            pkts = ["^apkt/1.pkt", "^apkt/2.pkt"]
+            x = ["^files/x.zip"]
+            with open("out/13a60001.hlo", "w") as f:
+                f.write("\n".join(["^files/c.zip"] + LONG_LO + x +
+                                  (pkts if first else pkts[::-1])) + "\n")
+            unpack_run()
+            what = "good first %s, skip %s: " % (first, skip)
+            check("files/c.zip" in subjects(), what + "%r" % subjects())
+            check(files_in("apkt") == ["2.pkt"] and
+                  read("apkt/2.pkt") == left, what + "packets")
+            check(lo_lines("out/13a60001.hlo") == LONG_LO + x + pkts[1:],
+                  what + "?LO %r" % lo_lines("out/13a60001.hlo"))
+
+
+@test
 def attach_to_itself(w):
     """CopyAttach and MoveAttach to the directory where the file is."""
     for action in ("CopyAttach", "MoveAttach"):
