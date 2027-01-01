@@ -31,6 +31,8 @@ int CopyAttach(cMSG & m, char * Path);
 int AttachExists(cMSG & m);
 int AddAttachToLo(cMSG & m);
 int AddFboxAttachToLo(cMSG & m, char * path);
+int FindAttachInLo(cMSG & m);
+int DelAttachFromLo(cMSG & m);
 int GetAttSize(cMSG & m);
 
 #endif

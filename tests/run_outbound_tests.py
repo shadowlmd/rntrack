@@ -785,26 +785,33 @@ def unpack_outbound_long(w):
 
 
 def check_unpack_attach(apktdir, outbound):
-    """A file attach stays in the packet and its files stay in ?LO."""
+    """An attach returns to the base and its line is deleted from ?LO; the
+    next Route makes the same outbound. An APKT is not unpacked."""
     attach_files("files/a.zip")
-    attach_msg("files/a.zip")
+    attach_msg("files/a.zip", "FLAGS KFS")
     head = 'APktDir: "%s"\n' % apktdir if apktdir else ""
     if apktdir:
         os.makedirs(apktdir, exist_ok=True)
     run(scan("Route Hold 2:5030/1"), head=head, outbound=outbound)
-    before = {f: read(os.path.join(outbound, f)) for f in files_in(outbound)}
+    before = files_in(outbound)
+    lo = lo_lines(outbound + "/13a60001.hlo")
+    check("^files/a.zip" in lo, "?LO: %r" % lo)
     apkts = files_in(apktdir) if apktdir else []
     unpack_run(head=head, outbound=outbound)
-    check(rp.netmail() == [], "attach is not unpacked")
-    after = {f: read(os.path.join(outbound, f)) for f in files_in(outbound)}
-    check(before == after, "outbound is not changed")
     if apktdir:
+        check(rp.netmail() == [], "APKT is not unpacked")
         check(files_in(apktdir) == apkts, "APKT is kept")
+    else:
+        check([m["subj"] for m in rp.netmail()] == ["files/a.zip"],
+              "attach is unpacked")
+        check(files_in(outbound) == [], "outbound is empty")
+        run(scan("Route Hold 2:5030/1"), head=head, outbound=outbound)
+    check(files_in(outbound) == before and
+          lo_lines(outbound + "/13a60001.hlo") == lo, "the same outbound")
 
 
 @test
 def unpack_attach(w):
-    """Unpack leaves a file attach in ?UT or APktDir and its ?LO."""
     check_unpack_attach(None, "out")
     for d in ("out", "files"):
         shutil.rmtree(d)
@@ -813,7 +820,135 @@ def unpack_attach(w):
 
 @test
 def unpack_attach_long(w):
-    check_unpack_attach(long_dir("apkt"), long_dir("out"))
+    check_unpack_attach(None, long_dir("out"))
+    for d in ("files", "netmail"):
+        shutil.rmtree(d)
+    check_unpack_attach(long_dir("apkt"), long_dir("out2"))
+
+
+def unpack_attach_case(subjs, lo, want, want_lo=(), head="", sd_head="",
+                       files=("files/a.zip",), body="Body"):
+    """Unpack ?UT with attaches `subjs` and ?LO `lo`. want - subjects in the
+    base, None if the attaches have to stay in the packet."""
+    for d in ("out", "netmail", "files", "inb"):
+        shutil.rmtree(d, ignore_errors=True)
+    os.makedirs("inb")
+    attach_files(*files)
+    data = rp.pkt_write("out/13a60001.hut", [
+        pkt_attach(s.replace("/", "\\") if rt.is_win() else s,
+                   body=body) for s in subjs])
+    with open("out/13a60001.hlo", "w") as f:
+        f.write("".join(x + "\n" for x in lo))
+    log = run('ScanDir: "netmail" Unpack\n' + sd_head +
+              'Mask: * * * * "nomatch" *\nAction: Ignore\n', head=head)
+    what = "%r, ?LO %r, %s%s: " % (subjs, lo, head, sd_head)
+    got = [m["subj"] for m in rp.netmail()]
+    check(got == (want or []), what + "unpacked %r\n%s" % (got, log))
+    if want is None:
+        check(read("out/13a60001.hut") == data, what + "packet is not changed")
+        check(lo_lines("out/13a60001.hlo") == lo, what + "?LO is not changed")
+        check("are left in the packet" in log, what + "log:\n" + log)
+    else:
+        check(not os.path.exists("out/13a60001.hut"), what + "packet removed")
+        left = (lo_lines("out/13a60001.hlo")
+                if os.path.exists("out/13a60001.hlo") else [])
+        check(left == list(want_lo), what + "?LO %r" % left)
+
+
+@test
+def unpack_attach_path(w):
+    """Unpack: the file from ?LO has to be found by the subject. The path is
+    changed only if it is necessary."""
+    case = unpack_attach_case
+    inb = 'FileInbound: "inb"\n'
+    ign = inb + "IgnoreAttachPath\n"
+    fa, ia = "files/a.zip", "inb/a.zip"
+    # found as it is
+    case([fa], [fa], [fa])
+    case([fa], ["^" + fa, "other.zip"], [fa], ["other.zip"])
+    case(["a.zip"], ["a.zip"], ["a.zip"], files=["a.zip"])
+    case(["a.zip"], [ia], ["a.zip"], head=inb, files=[ia])
+    case([ia], [ia], [ia], head=inb, files=[ia])
+    case([fa], [ia], [fa], head=ign, files=[ia])
+    # the path has to be written
+    case(["a.zip"], ["^" + fa], [fa])
+    case(["a.zip"], [fa], [fa], head=inb)
+    case(["a.zip"], [fa], [fa], head=inb, files=[fa, ia])
+    case(["a.zip b.zip"], ["files/b.zip", fa], ["files/a.zip files/b.zip"],
+         files=[fa, "files/b.zip"])
+    # the path is wrong
+    case(["old/a.zip"], [fa], [fa])
+    case(["old/a.zip"], [fa], [fa], files=[fa, "old/a.zip"])
+    case(["old/a.zip"], [ia], ["a.zip"], head=inb, files=[ia])
+    # FileInbound of the ScanDir
+    case(["a.zip"], [ia], ["a.zip"], sd_head=inb, files=[ia])
+    case(["a.zip"], [ia], [ia], files=[ia])
+    # one file in two messages
+    case(["a.zip", "a.zip"], [fa], [fa, fa])
+    # files with the same name
+    two = ["files/a.zip", "files/2/a.zip"]
+    case(two, two, two, files=two)
+    case([two[1]], two, [two[1]], [two[0]], files=two)
+
+
+@test
+def unpack_attach_flags(w):
+    """Unpack: KFS and TFS of the message are as ?LO says, whatever flags the
+    message in the packet has."""
+    fa = "files/a.zip"
+    two = ["files/a.zip", "files/b.zip"]
+    for mark, flag in (("^", "KFS"), ("#", "TFS"), ("", None)):
+        for klu in ("", "\x01FLAGS KFS\r", "\x01FLAGS TFS DIR\r"):
+            for subj in ("a.zip", fa, " ".join(two)):
+                lo = [mark + x for x in (two if " " in subj else two[:1])]
+                unpack_attach_case([subj], lo, [subj if "/" in subj else fa],
+                                   files=two, body=klu + "Body")
+                ctrl = msg_read("netmail/1.msg")["ctrl"]
+                flags = "".join(c for c in ctrl if "FLAGS" in c)
+                what = "%r, %r, %r: %r" % (mark, klu, subj, ctrl)
+                check([x for x in ("KFS", "TFS") if x in flags] ==
+                      ([flag] if flag else []), what)
+                check(("DIR" in flags) == ("DIR" in klu), "DIR " + what)
+                run(scan("Route Hold 2:5030/1"))
+                check(lo_lines("out/13a60001.hlo") == lo, "Route " + what)
+    # the flag is common for all files of a message
+    unpack_attach_case([" ".join(two)], ["^" + two[0], two[1]], None,
+                       files=two)
+
+
+@test
+def unpack_attach_not_found(w):
+    """Unpack: if the file can not be found for sure, attaches stay in the
+    packet with their ?LO."""
+    case = unpack_attach_case
+    fa = "files/a.zip"
+    two = ["files/a.zip", "files/2/a.zip"]
+    case([fa], [], None)                            # no such line
+    case([fa], ["files/b.zip"], None)
+    case([fa], ["~" + fa], None)                    # sent
+    case([fa], [fa], None, files=[])                # no file
+    case(["a.zip"], two, None, files=two)           # which one?
+    case(["a.zip"], [fa], None, head="IgnoreAttachPath\n")
+    case([fa, "c.zip"], [fa], None)                 # files may be shared
+    d = "files/" + "d" * 70
+    case(["a.zip"], [d + "/a.zip"], None, files=[d + "/a.zip"])
+
+
+@test
+def unpack_attach_stripped(w):
+    """StripPathInPKT: Route, Unpack and Route give the same outbound."""
+    attach_files("files/a.zip", "files/b.zip")
+    attach_msg("files/a.zip files/b.zip", "FLAGS KFS")
+    head = "StripPathInPKT\n"
+    for _ in range(2):
+        run(scan("Route Hold 2:5030/1"), head=head)
+        check([m["subj"] for m in pkt_msgs("out/13a60001.hut")] ==
+              [b"a.zip b.zip"], "path is removed in the packet")
+        check(lo_lines("out/13a60001.hlo") == ["^files/a.zip", "^files/b.zip"],
+              "?LO")
+        unpack_run(head=head)
+        check([m["subj"] for m in rp.netmail()] == ["files/a.zip files/b.zip"],
+              "path is restored")
 
 
 def pkt_attach(subj, **kw):
@@ -843,7 +978,7 @@ def unpack_mixed_packet(w):
     check(os.stat("out/13a60001.hut").st_ino == ino, "the same file")
     check(lo_lines("out/13a60001.hlo") == ["/inb/a.zip", "^/x/b.zip"],
           "?LO is not changed")
-    check(log.count("is left in the packet") == 3, "attaches in the log")
+    check(log.count("are left in the packet") == 1, "attaches in the log")
     unpack_run()
     check(len(rp.netmail()) == 3, "nothing is unpacked twice")
 

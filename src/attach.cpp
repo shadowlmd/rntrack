@@ -62,6 +62,7 @@
 // --------------------------------------------------------------------
 static char NewPath[PATH_BUFF_SIZE];
 static char NewSubj[73];
+static char LoMark;
 static int AttSize;
 static char FboxPath[PATH_BUFF_SIZE];
 // --------------------------------------------------------------------
@@ -223,6 +224,59 @@ int _AddToFboxLo(char * Buff)
     AddToLo(tmt);
     return TRUE;
 }
+
+int _DelFromLo(char * Buff)
+{
+    DelFromLo(FullName(Buff));
+    return TRUE;
+}
+
+// Adds to the new subject a name with which RNtrack finds the file from ?LO.
+int _FindInLo(char * Buff)
+{
+    char Name[PATH_BUFF_SIZE];
+    char * Path;
+
+    Path = FindInLo(FullName(Buff), strchr(Buff, PATHDELIMC) != NULL);
+
+    if(Path == NULL)
+    {
+        return FALSE;
+    }
+
+    RSTRLCPY(Name, Buff, BUFF_SIZE);
+
+    if(stricmp(FullName(Name), Path) != 0)
+    {
+        RSTRLCPY(Name, BaseName(Path), BUFF_SIZE);
+    }
+
+    if(stricmp(FullName(Name), Path) != 0)
+    {
+        RSTRLCPY(Name, Path, BUFF_SIZE);
+    }
+
+    // IgnoreAttachPath does not allow to use the path
+    if(stricmp(FullName(Name), Path) != 0 ||
+            strlen(NewSubj) + strlen(Name) + 1 > 72)
+    {
+        return FALSE;
+    }
+
+    // The flags of the message are common for all its files
+    if(NewSubj[0] == '\0')
+    {
+        LoMark = MarkInLo(Path);
+    }
+    else if(LoMark != MarkInLo(Path))
+    {
+        return FALSE;
+    }
+
+    strcat(NewSubj, Name);
+    strcat(NewSubj, " ");
+    return TRUE;
+} // _FindInLo
 
 int _ChangePath(char * Buff)
 {
@@ -567,6 +621,30 @@ int AddFboxAttachToLo(cMSG & m, char * path)
 
     RSTRLCPY(FboxPath, path, BUFF_SIZE);
     return ForAllFiles(&_AddToFboxLo, m);
+}
+
+int DelAttachFromLo(cMSG & m)
+{
+    return ForAllFiles(&_DelFromLo, m);
+}
+
+// Checks that the files of the unpacked message are in ?LO and RNtrack finds
+// them there. The path in the subject is changed only if it is necessary. What
+// to do with the files after sending is taken from ?LO too.
+int FindAttachInLo(cMSG & m)
+{
+    memset(NewSubj, 0, 73);
+
+    if(!ForAllFiles(&_FindInLo, m))
+    {
+        return FALSE;
+    }
+
+    NewSubj[strlen(NewSubj) - 1] = '\0';
+    strcpy(m._Subject, NewSubj);
+    m.fKFS = LoMark == '^';
+    m.fTFS = LoMark == '#';
+    return AttachExists(m);
 }
 
 int DeleteAttach(cMSG & m)

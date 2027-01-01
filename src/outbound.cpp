@@ -409,6 +409,76 @@ int DelFromLo(char * Txt)
     return TRUE;
 } // DelFromLo
 
+// Finds a file in ?LO by its path (only if Exact) or by its name. Returns the
+// path from ?LO or NULL if there is no such file or there are different files
+// with this name.
+char * FindInLo(char * Path, bool Exact)
+{
+    char Name[PATH_BUFF_SIZE];
+    char Name2[PATH_BUFF_SIZE];
+    char * tmt;
+    char * Found;
+    bool Single;
+
+    Found  = NULL;
+    Single = TRUE;
+    GetFileName(Name, Path);
+
+    for(tmt = LoFile; *tmt != '\0'; tmt += strlen(tmt) + 1)
+    {
+        // The file is already sent
+        if(*tmt == '~')
+        {
+            continue;
+        }
+
+        if(*tmt == '^' || *tmt == '#')
+        {
+            tmt++;
+        }
+
+        if(Exact && stricmp(tmt, Path) == 0)
+        {
+            return tmt;
+        }
+
+        GetFileName(Name2, tmt);
+
+        if(stricmp(Name, Name2) == 0)
+        {
+            if(Found != NULL && stricmp(Found, tmt) != 0)
+            {
+                Single = FALSE;
+            }
+
+            Found = tmt;
+        }
+    }
+
+    return Single ? Found : NULL;
+} // FindInLo
+
+// Returns what ?LO says to do with the file after it is sent: '^' - delete,
+// '#' - truncate, zero - nothing.
+char MarkInLo(char * Path)
+{
+    char * tmt;
+    char Mark;
+
+    Mark = '\0';
+
+    for(tmt = LoFile; *tmt != '\0'; tmt += strlen(tmt) + 1)
+    {
+        if((*tmt == '^' || *tmt == '#') && stricmp(tmt + 1, Path) == 0 &&
+                Mark != '^')
+        {
+            Mark = *tmt;
+        }
+    }
+
+    return Mark;
+} // MarkInLo
+
 int ReadLoFile(char * Name)
 {
     char TmtName[PATH_BUFF_SIZE];
@@ -1135,15 +1205,10 @@ static char * GetPktString(char * Src, char * End, char * Dst,
     return s + 1;
 } // GetPktString
 
-typedef enum {UNPACK_OK, UNPACK_ATTACH, UNPACK_BAD, UNPACK_ERROR} UnpackRc;
-
-// Unpacks the message at tmt to TempMail, End points past the end of the
-// packet data. Moves tmt past the message. A file attach is not written to
-// the base (UNPACK_ATTACH): it has to stay in the packet together with its
-// files in ?LO, because the subject in the packet may have no path.
-static UnpackRc UnpackOneMsg(char * & tmt, char * End)
+// Reads the message at tmt, End points past the end of the packet data. Moves
+// tmt past the message. Returns FALSE if the packet is bad.
+static int ReadPktMsg(char * & tmt, char * End, cMSG & m)
 {
-    cMSG m;
     tPMSG pm;
     tPMSG * p;
     char Date[21];
@@ -1154,7 +1219,7 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
     if(End - tmt < (long)sizeof(tPMSG))
     {
         Log.Level(LOGE) << "   Error: Destroyed packet." << EOL;
-        return UNPACK_BAD;
+        return FALSE;
     }
 
     // The message may have any alignment in the packet
@@ -1165,7 +1230,7 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
     if(p->c0002 != 2)
     {
         Log.Level(LOGE) << "   Error: Destroyed packet." << EOL;
-        return UNPACK_BAD;
+        return FALSE;
     }
 
     m._FromAddr.Node(p->FromNode);
@@ -1183,7 +1248,7 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
                                 "FromName")) == NULL ||
             (tmt = GetPktString(tmt, End, m._Subject, 72, "Subject")) == NULL)
     {
-        return UNPACK_BAD;
+        return FALSE;
     }
 
     for(Text = tmt; tmt < End && *tmt != '\0'; tmt++)
@@ -1192,7 +1257,7 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
     if(tmt >= End)
     {
         Log.Level(LOGE) << "   Error: Destroyed packet." << EOL;
-        return UNPACK_BAD;
+        return FALSE;
     }
 
     // ParseMem changes the text, but an attach is kept in the packet as it is
@@ -1203,32 +1268,82 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
     m.DelLastOurVia();
 
     tmt++;
+    return TRUE;
+} // ReadPktMsg
 
-    if(m.fFileAttach)
-    {
-        Log.Level(LOGI) << "   File attach '" << m._Subject <<
-                        "' is left in the packet" << EOL;
-        return UNPACK_ATTACH;
-    }
-
+static int WriteToTempMail(cMSG & m)
+{
     if(!TempMail->WriteNewMsg(m))
     {
         Log.Level(LOGE) << "   Unable to write message to base " <<
                         TempMail->BaseName() << EOL;
-        return UNPACK_ERROR;
+        return FALSE;
     }
 
-    return UNPACK_OK;
-} // UnpackOneMsg
+    return TRUE;
+}
 
-// Unpacks a packet to TempMail. Returns FALSE if the packet is bad.
-int DoRepackFile(char * Name)
+// Unpacks Count file attaches at tmt and deletes their files from ?LO of the
+// packet. Messages may share files, so if RNtrack can not find files of one of
+// them, all the attaches stay in the packet. Returns TRUE if they are unpacked.
+static int UnpackAttaches(char * Name, char * tmt, char * End, int Count)
+{
+    cMSG * Msgs;
+    int i;
+    int rc;
+
+    if(!ReadLoFile(Name))
+    {
+        Log.Level(LOGE) << "Unable to read ?lo file" << EOL;
+        return FALSE;
+    }
+
+    Msgs = new cMSG[Count];
+    rc   = TRUE;
+
+    for(i = 0; i < Count && rc; i++)
+    {
+        ReadPktMsg(tmt, End, Msgs[i]);
+        rc = FindAttachInLo(Msgs[i]);
+
+        if(!rc)
+        {
+            Log.Level(LOGW) << "   Files '" << Msgs[i]._Subject << "' are not "
+                            "found by ?lo file, file attaches are left in "
+                            "the packet." << EOL;
+        }
+    }
+
+    for(i = 0; i < Count && rc; i++)
+    {
+        rc = WriteToTempMail(Msgs[i]);
+    }
+
+    for(i = 0; i < Count && rc; i++)
+    {
+        DelAttachFromLo(Msgs[i]);
+    }
+
+    if(rc && !SaveLoFile(Name))
+    {
+        Log.Level(LOGE) << "Unable to save ?lo file" << EOL;
+    }
+
+    delete[] Msgs;
+    return rc;
+} // UnpackAttaches
+
+// Unpacks a packet to TempMail. Returns FALSE if the packet is bad. File
+// attaches are unpacked only if the packet has its own ?LO (HasLo).
+int DoRepackFile(char * Name, bool HasLo)
 {
     char * tmt, * tmt2;
     char * Beg, * Keep;
     FILE * fh;
     long PktSize;
     int Unpacked;
+    int Attaches;
+    cMSG m;
     int rc;
 
     fh = fcopen(Name, "rb");
@@ -1285,30 +1400,33 @@ int DoRepackFile(char * Name)
     fclose(fh);
     tmt += sizeof(tPKTH);
 
-    // The messages to keep are moved to the beginning of the buffer
+    // File attaches are moved to the beginning of the buffer
     Keep     = tmt;
     Unpacked = 0;
+    Attaches = 0;
 
     while(tmt < tmt2 + PktSize && *tmt == '\2')
     {
         Beg = tmt;
 
-        switch(UnpackOneMsg(tmt, tmt2 + PktSize))
+        if(!ReadPktMsg(tmt, tmt2 + PktSize, m))
         {
-        case UNPACK_OK:
-            Unpacked++;
-            break;
-
-        case UNPACK_ATTACH:
-            memmove(Keep, Beg, tmt - Beg);
-            Keep += tmt - Beg;
-            break;
-
-        case UNPACK_BAD:
             free(tmt2);
             return FALSE;
+        }
 
-        case UNPACK_ERROR:
+        if(m.fFileAttach)
+        {
+            memmove(Keep, Beg, tmt - Beg);
+            Keep += tmt - Beg;
+            Attaches++;
+        }
+        else if(WriteToTempMail(m))
+        {
+            Unpacked++;
+        }
+        else
+        {
             free(tmt2);
             return TRUE;
         }
@@ -1323,7 +1441,8 @@ int DoRepackFile(char * Name)
         return FALSE;
     }
 
-    if(Keep == tmt2 + sizeof(tPKTH))
+    if(Attaches == 0 || (HasLo && UnpackAttaches(Name, tmt2 + sizeof(tPKTH),
+                                  Keep, Attaches)))
     {
         unlink(Name);
     }
@@ -1425,7 +1544,7 @@ int DoRepackAPKT(char * Name)
 
             if(_FileInAPKT(&LoFile[ind]))
             {
-                DoRepackFile(&LoFile[ind]);
+                DoRepackFile(&LoFile[ind], FALSE);
                 DelFromLo(&LoFile[ind]);
             }
         }
@@ -1508,7 +1627,7 @@ int DoRepackBundle(char * Name)
 
     if(toupper((uchar)Name[strlen(Name) - 1]) == 'T')
     {
-        if(!DoRepackFile(Name))
+        if(!DoRepackFile(Name, TRUE))
         {
             if(BadPktMode == EXIT)
             {
