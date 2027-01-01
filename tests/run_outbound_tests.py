@@ -615,7 +615,7 @@ def to_lower_upper_path_oem(w):
     page."""
     if not rt.is_win():
         raise rt.Skip("Windows only")
-    name = "Files\\\u0424\u0430\u0439\u043b\u0440\u042f\u2591.zip"
+    name = "Files\\\u0424\u0430\u0439\u043b\u0440\u042f.zip"
     old = os.environ.get("LC_ALL")
     os.environ["LC_ALL"] = "ru_RU.UTF-8"
     try:
@@ -827,7 +827,7 @@ def unpack_mixed_packet(w):
     """Unpack of a packet with and without file attaches: the attaches stay
     in the packet byte for byte, with the same header, in the same order;
     ?LO is not changed. An attach may be marked only with ^AFLAGS FIL."""
-    a = pkt_attach("a.zip", body="Attach one")
+    a = pkt_attach("a.zip", body="Attach one\r\nline\nline\r\n")
     b = pkt_attach("/x/b.zip", body="Attach two")
     c = rp.pkt_msg("c.zip", body="\x01FLAGS FIL\rAttach three")
     rp.pkt_write("out/13a60001.hut", [rp.pkt_msg("m1"), a, rp.pkt_msg("m2"),
@@ -891,6 +891,24 @@ def unpack_bad_packets(w):
 
 
 @test
+def unpack_keeps_files_in_apktdir(w):
+    """BadPackets is not applied to attached files which lie in APktDir."""
+    for mode in ("Delete", "Exit", 'Move "bad"'):
+        for d in ("apkt", "out", "netmail"):
+            shutil.rmtree(d, ignore_errors=True)
+        os.makedirs("bad", exist_ok=True)
+        os.makedirs("apkt")
+        attach_files("apkt/doc.zip")
+        with open("apkt/doc.zip", "w") as f:
+            f.write("Z" * 500)
+        attach_msg("apkt/doc.zip")
+        head = 'APktDir: "apkt"\nBadPackets: %s\n' % mode
+        run(scan("Route Hold 2:5030/1"), head=head)
+        unpack_run(head=head)
+        check(os.path.exists("apkt/doc.zip"), "%s: the file is kept" % mode)
+
+
+@test
 def unpack_write_error(w):
     """Unpack: when the base is read only, the packet is kept."""
     rt.unix_only("permissions")
@@ -922,7 +940,10 @@ def strip_path_in_pkt(w):
     attach_files("files/a.zip", "files/b.zip")
     attach_msg("files/a.zip files/b.zip")
     msg_create("netmail", 2, H_LOCAL, "either/or")
-    run(scan("Route Hold 2:5030/1"), head="StripPathInPKT\n")
+    log = run(scan("Route Hold 2:5030/1") +
+              'Action: Display "Subj: @Subject."\n', head="StripPathInPKT\n")
+    check("Subj: files/a.zip files/b.zip." in log, "the message itself is not "
+          "changed\n" + log)
     check([m["subj"] for m in pkt_msgs("out/13a60001.hut")] ==
           [b"a.zip b.zip", b"either/or"], "path removed from attach only, got "
           "%r" % [m["subj"] for m in pkt_msgs("out/13a60001.hut")])

@@ -306,11 +306,7 @@ static int CallProgram(cMSG & m, const char * Cmd)
     int i, rc;
 
     // The command is checked when the config is read
-    if(SplitCommand(Cmd, Argv) <= 0)
-    {
-        return -1;
-    }
-
+    SplitCommand(Cmd, Argv);
     Log.Level(LOGI) << "Execute program";
 
     for(i = 0; Argv[i] != NULL; i++)

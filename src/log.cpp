@@ -274,7 +274,7 @@ void LogStream::ShowText(const char * Text)
         }
         fflush(CurrFh);
     }
-} // ShowLine
+} // ShowText
 
 LogStream & LogStream::operator <<(const char * p)
 {

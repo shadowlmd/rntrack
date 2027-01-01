@@ -392,7 +392,7 @@ bool WriteMsgBody(cMSG & m, FILE * fh)
             if(fwrite("\r", 1, 1, fh) != 1)
             {
                 free(Buff);
-                    return FALSE;
+                return FALSE;
             }
         }
     }
@@ -452,16 +452,8 @@ MSGASMSG::~MSGASMSG()
 
 // ---------------------------
 
-// The list of messages is an array indexed by the message number
-#define MAXMSGNUM 99999999
-
 void MSGASMSG::AddToMask(unsigned int Num)
 {
-    if(Num == 0 || Num > MAXMSGNUM)
-    {
-        return;
-    }
-
     if(Num > MaxNum)
     {
         MsgMask = (char *)realloc(MsgMask, Num + 1);
@@ -631,8 +623,8 @@ bool MSGASMSG::Rewind(void)
             {
                 Log.Level(LOGD) << bb << " is a number. Add to list." << EOL;
 
-                // Too long numbers do not fit into unsigned int
-                if(strlen(bb) > 9 || atoi(bb) == 0 || atoi(bb) > MAXMSGNUM)
+                // The list of messages is an array indexed by the number
+                if(strlen(bb) > 8 || atoi(bb) == 0)
                 {
                     Log.Level(LOGW) << "Message " << DirName << pp->d_name <<
                                     " has invalid number, skipped." << EOL;
@@ -879,8 +871,8 @@ bool MSGASMSG::WriteFromMem(char * Buff)
 
 // ---------------------------
 
-// If FALSE is returned, errno is EACCES if the message is locked, ENOENT if
-// it does not exist any more, and 0 if it is bad.
+// If FALSE is returned, errno is EACCES if the message is locked and ENOENT if
+// it does not exist any more.
 bool MSGASMSG::ReadMsg(cMSG & m)
 {
     MsgHeader Hdr;
@@ -924,7 +916,7 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         }
 
         free(Buff);
-        errno = (i == EACCES || i == ENOENT) ? i : 0;
+        errno = i;
         return FALSE;
     }
 
@@ -938,7 +930,6 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) << "Unable to read message header, Errno: " << i <<
                         EOL;
         fclose(fh);
-        errno = 0;
         return FALSE;
     }
 
@@ -990,7 +981,6 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) << "Unable to seek to end of message, Errno: " << i <<
                         EOL;
         fclose(fh);
-        errno = 0;
         return FALSE;
     }
 
@@ -1018,7 +1008,6 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) <<
                         "Unable to seek to beginning of message, Errno: " << i << EOL;
         fclose(fh);
-        errno = 0;
         return FALSE;
     }
 
@@ -1035,7 +1024,6 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) << "Unable to read message body, Errno: " << i << EOL;
         free(Buff);
         fclose(fh);
-        errno = 0;
         return FALSE;
     }
 

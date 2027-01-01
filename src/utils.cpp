@@ -234,14 +234,15 @@ static bool IsBlank(char c)
 }
 
 // Splits a command line into arguments. They are separated with spaces; text
-// in double quotes is one argument. On Unix single quotes and a backslash work as
-// in sh, on other systems they are ordinary characters. Returns the number of the
-// arguments or -1 if the line has an unclosed quote or, when Shell is not
-// NULL, an unquoted shell operator (it is written to *Shell). Argv ends with
-// NULL and is freed with FreeCommand.
-int SplitCommand(const char * Cmd, char ** & Argv, char * Shell)
+// in double quotes is one argument. On Unix single quotes and a backslash work
+// as in sh, on other systems they are ordinary characters. Argv ends with NULL
+// and is freed with FreeCommand. Returns NULL or the text of the error, then
+// Argv is not set.
+const char * SplitCommand(const char * Cmd, char ** & Argv)
 {
+    char ** Args;
     char * Arg, * d;
+    const char * Err;
     char Quote;
     int Count;
 #ifdef __unix__
@@ -252,13 +253,14 @@ int SplitCommand(const char * Cmd, char ** & Argv, char * Shell)
     static const char Operators[] = "<>|&";
 #endif
 
+    Err   = NULL;
     Count = 0;
-    Argv  = (char **)malloc(sizeof(char *) * (strlen(Cmd) / 2 + 2));
+    Args  = (char **)malloc(sizeof(char *) * (strlen(Cmd) / 2 + 2));
     Arg   = (char *)malloc(strlen(Cmd) + 1);
-    CheckMem((char *)Argv);
+    CheckMem((char *)Args);
     CheckMem(Arg);
 
-    for(;;)
+    while(Err == NULL)
     {
         while(IsBlank(*Cmd))
         {
@@ -274,51 +276,60 @@ int SplitCommand(const char * Cmd, char ** & Argv, char * Shell)
 
         for(d = Arg; *Cmd != '\0' && (Quote != '\0' || !IsBlank(*Cmd)); Cmd++)
         {
-            if(Quote != '\0' ? *Cmd == Quote : strchr(Quotes, *Cmd) != NULL)
+            if(Quote != '\0' && *Cmd == Quote)
             {
-                Quote = (Quote != '\0') ? '\0' : *Cmd;
-                continue;
+                Quote = '\0';
             }
-
+            else if(Quote == '\0' && strchr(Quotes, *Cmd) != NULL)
+            {
+                Quote = *Cmd;
+            }
 #ifdef __unix__
-
-            if(*Cmd == '\\' && Cmd[1] != '\0' && (Quote == '\0' ||
+            else if(*Cmd == '\\' && Cmd[1] != '\0' && (Quote == '\0' ||
                     (Quote == '"' && strchr("\"\\$`", Cmd[1]) != NULL)))
             {
                 *d++ = *++Cmd;
-                continue;
             }
-
 #endif
-
-            if(Shell != NULL && Quote == '\0' && strchr(Operators, *Cmd) != NULL)
+            else if(Quote == '\0' && strchr(Operators, *Cmd) != NULL)
             {
-                *Shell = *Cmd;
-                Quote  = *Cmd;
+                Err = "Programs are run without a shell: put < > | & ; in "
+                      "quotes or the command into a script.";
                 break;
             }
-
-            *d++ = *Cmd;
+            else
+            {
+                *d++ = *Cmd;
+            }
         }
 
         if(Quote != '\0')
         {
-            Argv[Count] = NULL;
-            FreeCommand(Argv);
-            Argv = NULL;
-            free(Arg);
-            return -1;
+            Err = "Unclosed quote in the command.";
         }
 
         *d = '\0';
-        Argv[Count] = strdup(Arg);
-        CheckMem(Argv[Count]);
+        Args[Count] = strdup(Arg);
+        CheckMem(Args[Count]);
         Count++;
     }
 
-    Argv[Count] = NULL;
+    Args[Count] = NULL;
     free(Arg);
-    return Count;
+
+    if(Count == 0)
+    {
+        Err = "Empty command.";
+    }
+
+    if(Err != NULL)
+    {
+        FreeCommand(Args);
+        return Err;
+    }
+
+    Argv = Args;
+    return NULL;
 } // SplitCommand
 
 void FreeCommand(char ** Argv)
@@ -565,7 +576,8 @@ char * GetFileName(char * FName, char * Name)
     return FName;
 } // GetFileName
 
-void nls_strupr(char * s)
+// Changes the case of the text, on Windows it is in the OEM code page
+static void ChangeCase(char * s, bool Upper)
 {
 #ifdef __NT__
     char * s2 = strdup(s);
@@ -575,7 +587,8 @@ void nls_strupr(char * s)
         int slen = (int)strlen(s);
 
         OemToChar(s2, s);
-        LCMapString(LOCALE_SYSTEM_DEFAULT, LCMAP_UPPERCASE, s, slen, s2,
+        LCMapString(LOCALE_SYSTEM_DEFAULT,
+                    Upper ? LCMAP_UPPERCASE : LCMAP_LOWERCASE, s, slen, s2,
                     slen + 1);
         CharToOem(s2, s);
         free(s2);
@@ -583,11 +596,21 @@ void nls_strupr(char * s)
 #else
     while(*s)
     {
-        *s = toupper((uchar) * s);
+        *s = Upper ? toupper((uchar) * s) : tolower((uchar) * s);
         s++;
     }
 #endif
-} // nls_strupr
+} // ChangeCase
+
+void nls_strupr(char * s)
+{
+    ChangeCase(s, TRUE);
+}
+
+void nls_strlwr(char * s)
+{
+    ChangeCase(s, FALSE);
+}
 
 #ifdef __unix__
 unsigned int filelength(int fh)

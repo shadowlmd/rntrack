@@ -62,7 +62,6 @@
 // --------------------------------------------------------------------
 static char NewPath[PATH_BUFF_SIZE];
 static char NewSubj[73];
-static bool NewSubjTooLong;
 static int AttSize;
 static char FboxPath[PATH_BUFF_SIZE];
 // --------------------------------------------------------------------
@@ -234,7 +233,8 @@ int _ChangePath(char * Buff)
     // The subject is up to 71 characters, the last space is removed
     if(strlen(NewSubj) + strlen(NewPath) + strlen(Name) + 1 > 72)
     {
-        NewSubjTooLong = TRUE;
+        Log.Level(LOGE) << "New subject is too long, the path is not changed "
+                        "to '" << NewPath << "'." << EOL;
         return FALSE;
     }
 
@@ -244,42 +244,13 @@ int _ChangePath(char * Buff)
     return TRUE;
 }
 
-// Changes the case of a character of the subject. On Windows the subject is in
-// the OEM code page, but toupper and tolower work in the ANSI one.
-static char ChangeCase(char c, int (*Func)(int))
-{
-#ifdef __NT__
-    char Oem[2];
-    char Ansi[2];
-
-    Oem[0] = c;
-    Oem[1] = '\0';
-    OemToChar(Oem, Ansi);
-    CharToOem(Ansi, Oem);
-
-    if(Oem[0] != c)
-    {
-        return c;    // There is no such character in the ANSI code page
-    }
-
-    Ansi[0] = (char)Func((uchar)Ansi[0]);
-    CharToOem(Ansi, Oem);
-    return Oem[0];
-#else
-    return (char)Func((uchar)c);
-#endif
-}
-
 int _ToLowerPath(char * Buff)
 {
     char Buff1[PATH_BUFF_SIZE];
 
     RSTRLCPY(Buff1, Buff, BUFF_SIZE);
 
-    for(unsigned int i = 0; i < strlen(Buff1); i++)
-    {
-        Buff1[i] = ChangeCase(Buff1[i], tolower);
-    }
+    nls_strlwr(Buff1);
     RSTRLCAT(NewSubj, Buff1, 72);
     RSTRLCAT(NewSubj, " ", 72);
     return TRUE;
@@ -291,10 +262,7 @@ int _ToUpperPath(char * Buff)
 
     RSTRLCPY(Buff1, Buff, BUFF_SIZE);
 
-    for(unsigned int i = 0; i < strlen(Buff1); i++)
-    {
-        Buff1[i] = ChangeCase(Buff1[i], toupper);
-    }
+    nls_strupr(Buff1);
     RSTRLCAT(NewSubj, Buff1, 72);
     RSTRLCAT(NewSubj, " ", 72);
     return TRUE;
@@ -610,7 +578,6 @@ int ChangePath(cMSG & m, char * Path)
 {
     RSTRLCPY(NewPath, Path, BUFF_SIZE);
     memset(NewSubj, 0, 73);
-    NewSubjTooLong = FALSE;
 
     if(strlen(NewPath) != 0 && NewPath[strlen(NewPath) - 1] != PATHDELIMC)
     {
@@ -619,13 +586,6 @@ int ChangePath(cMSG & m, char * Path)
 
     if(!ForAllFiles(&_ChangePath, m))
     {
-        if(NewSubjTooLong)
-        {
-            Log.Level(LOGE) << "New subject is too long, the path of the "
-                            "files '" << m._Subject << "' is not changed to '"
-                            << NewPath << "'." << EOL;
-        }
-
         return FALSE;
     }
 
@@ -637,22 +597,6 @@ int ChangePath(cMSG & m, char * Path)
     strcpy(m._Subject, NewSubj);
     return TRUE;
 } // ChangePath
-
-// Writes to Dst the subject of a file attach without paths of the files.
-void StripAttachPath(cMSG & m, char * Dst)
-{
-    NewPath[0] = '\0';
-    memset(NewSubj, 0, 73);
-
-    if(!ForAllFiles(&_ChangePath, m) || NewSubj[0] == '\0')
-    {
-        strcpy(Dst, m._Subject);
-        return;
-    }
-
-    NewSubj[strlen(NewSubj) - 1] = '\0';
-    strcpy(Dst, NewSubj);
-}
 
 int ToLowerPath(cMSG & m)
 {

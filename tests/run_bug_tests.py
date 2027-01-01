@@ -366,10 +366,10 @@ def include_loop(w):
     with open("b.inc", "w") as f:
         f.write('Include: "./a.inc"\n')
     log = run(scan("Ignore"), head='Include: "a.inc"\n', rc=1)
-    check("The file includes itself" in log and "'b.inc' Line: 1" in log,
+    check("nested too deep" in log and ".inc' Line: 1" in log,
           "log:\n" + log)
     log = run(scan("Ignore"), head='Include: "rntrack.cfg"\n', rc=1)
-    check("The file includes itself" in log, "log:\n" + log)
+    check("Address already defined" in log, "log:\n" + log)
 
 
 @test

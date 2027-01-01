@@ -82,18 +82,16 @@ int FindNodelist(char * Mask, char * Name)
     DIR * dd;
     struct dirent * ff;
     char NDir[PATH_BUFF_SIZE], Path[PATH_BUFF_SIZE], Fname[PATH_BUFF_SIZE];
-    char Full[PATH_BUFF_SIZE];
     char * tmt = NULL;
     FILE * ft;
 
     *Name   = '\0';
     Path[1] = '\0';
     maxext  = (-1);
-    Full[0] = '\0';
 
-    if(strlen(Mask) >= BUFF_SIZE)
+    if(strlen(Mask) > 511)
     {
-        yyerror("Nodelist name is too long.");
+        yyerror("Path to the nodelist is longer than 511 characters.");
         return -1;
     }
 
@@ -126,8 +124,8 @@ int FindNodelist(char * Mask, char * Name)
                     if(StrIsNum(tmt) && atoi(tmt) > maxext)
                     {
                         maxext = atoi(tmt);
-                        RSTRLCPY(Full, Path, BUFF_SIZE);
-                        RSTRLCAT(Full, ff->d_name, BUFF_SIZE);
+                        RSTRLCPY(Name, Path, 511);
+                        RSTRLCAT(Name, ff->d_name, 511);
                     }
                 }
             }
@@ -141,23 +139,15 @@ int FindNodelist(char * Mask, char * Name)
     }
     else
     {
-        RSTRLCPY(Full, Path, BUFF_SIZE);
-        RSTRLCAT(Full, Fname, BUFF_SIZE);
+        RSTRLCPY(Name, Path, 511);
+        RSTRLCAT(Name, Fname, 511);
     }
 
-    if(*Full == '\0')
+    if(*Name == '\0')
     {
         yyerror("Nodelist not found.");
         return -1;
     }
-
-    if(strlen(Full) > 511)
-    {
-        yyerror("Path to the nodelist is longer than 511 characters.");
-        return -1;
-    }
-
-    strcpy(Name, Full);
 
     if((ft = fopen(Name, "rt")) == NULL)
     {
@@ -225,8 +215,7 @@ int ReadNdlLine(char * Buff, int Count)
             while((c = fgetc(nh)) != EOF && c != '\n')
             {}
         }
-
-        if(tmt != NULL)
+        else
         {
             *tmt = '\0';
         }

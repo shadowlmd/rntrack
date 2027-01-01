@@ -51,7 +51,7 @@ int DirExists(char * ptr);
 int FileCopy(char * Dst, char * Src);
 int FileMove(char * Dst, char * Src);
 FILE * fcopen(const char * Name, const char * Mode);
-int SplitCommand(const char * Cmd, char ** & Argv, char * Shell = NULL);
+const char * SplitCommand(const char * Cmd, char ** & Argv);
 void FreeCommand(char ** Argv);
 int ExecP(char ** Argv);
 int SetSemaphore(void);
@@ -65,6 +65,7 @@ int tzoffset(void);
 char * GetFilePath(char * Path, char * Name);
 char * GetFileName(char * FName, char * Name);
 void nls_strupr(char * s);
+void nls_strlwr(char * s);
 const char * dirslashbug(const char * dirname);
 
 int fsCompareName(const char * Name, const char * Mask);

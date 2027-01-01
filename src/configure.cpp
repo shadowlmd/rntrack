@@ -31,10 +31,6 @@
 #ifdef __NT__
     #include <io.h>
 #endif
-#ifdef __unix__
-    #include <sys/types.h>
-    #include <sys/stat.h>
-#endif
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -861,37 +857,19 @@ int SetSoftCheckInNodelists(void)
 // Checks the command of the Action Call: it is run without a shell
 int CheckCommand(const char * Cmd)
 {
-    char Buff[128];
     char ** Argv;
-    char Shell;
-    int Count;
+    const char * Err;
 
-    Shell = '\0';
-    Count = SplitCommand(Cmd, Argv, &Shell);
+    Err = SplitCommand(Cmd, Argv);
 
-    if(Count > 0)
+    if(Err != NULL)
     {
-        FreeCommand(Argv);
-        return 0;
+        yyerror(Err);
+        return -1;
     }
 
-    if(Count == 0)
-    {
-        FreeCommand(Argv);
-        yyerror("Empty command.");
-    }
-    else if(Shell != '\0')
-    {
-        sprintf(Buff, "Programs are run without a shell, '%c' does not work "
-                "here. Put the command into a script.", Shell);
-        yyerror(Buff);
-    }
-    else
-    {
-        yyerror("Unclosed quote in the command.");
-    }
-
-    return -1;
+    FreeCommand(Argv);
+    return 0;
 } // CheckCommand
 
 int SetAPktDir(char * tmt)
@@ -1229,7 +1207,7 @@ int TakeChar(void)
         LineNumber++;
 
         if(strlen(CurrentLine) == MAXCFGLINE - 1 &&
-                CurrentLine[MAXCFGLINE - 2] != '\n' && !feof(fh))
+                CurrentLine[MAXCFGLINE - 2] != '\n')
         {
             Log.Level(LOGE) << "\nError in '" << ConfigFile << "' Line: " <<
                             LineNumber << EOL;
@@ -1333,8 +1311,8 @@ static char * PrepareString(char * tmt, size_t Size)
 
     while(*tmt != '\0')
     {
-        // Up to 2 characters and zero are added here
-        if((size_t)(tmt2 - Buff) + 3 > Size)
+        // A character and zero are added here
+        if((size_t)(tmt2 - Buff) + 2 > Size)
         {
             return NULL;
         }
@@ -1583,34 +1561,6 @@ int yylex(void)
 /*--------------------------------------------------------------------*/
 extern int yychar;
 
-// Files which are being read now
-struct tInclude
-{
-    const char * Name;
-    tInclude * Prev;
-};
-
-static tInclude * IncludeStack = NULL;
-
-static bool SameFile(const char * Name1, const char * Name2)
-{
-#ifdef __unix__
-    struct stat st1, st2;
-
-    return stat(Name1, &st1) == 0 && stat(Name2, &st2) == 0 &&
-           st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino;
-#elif defined (__WATCOMC__) || defined (__MINGW32__) || defined (_MSC_VER)
-    char Full1[_MAX_PATH];
-    char Full2[_MAX_PATH];
-
-    return _fullpath(Full1, Name1, _MAX_PATH) != NULL &&
-           _fullpath(Full2, Name2, _MAX_PATH) != NULL &&
-           stricmp(Full1, Full2) == 0;
-#else
-    return stricmp(Name1, Name2) == 0;
-#endif
-}
-
 int SetInclude(const char * tmt)
 {
     int rc;
@@ -1620,8 +1570,7 @@ int SetInclude(const char * tmt)
 
     FILE * sFh;
     char * sConfigFile;
-    tInclude This;
-    tInclude * Inc;
+    static int Depth = 0;
 
     if(strlen(tmt) == 0)
     {
@@ -1635,21 +1584,12 @@ int SetInclude(const char * tmt)
         return -1;
     }
 
-    // The same file may be included again after it is closed, but not by
-    // itself
-    This.Name    = ConfigFile;
-    This.Prev    = IncludeStack;
-
-    for(Inc = &This; Inc != NULL; Inc = Inc->Prev)
+    if(Depth == 20)
     {
-        if(SameFile(Inc->Name, tmt))
-        {
-            yyerror("The file includes itself.");
-            return -1;
-        }
+        yyerror("Include files are nested too deep.");
+        return -1;
     }
 
-    IncludeStack = &This;
     sLineNumber  = LineNumber;
     sFh = fh;
     sConfigFile  = ConfigFile;
@@ -1659,8 +1599,9 @@ int SetInclude(const char * tmt)
     sCurrentLine = CurrentLine;
 
     // The state is restored in any case: the caller frees it
+    Depth++;
     rc = ParseConfig(tmt);
-    IncludeStack = This.Prev;
+    Depth--;
 
     LexStat     = LEX_START;
     chpool      = schpool;

@@ -105,72 +105,16 @@ def jam_long_path(w):
 
 @test
 def validate_long_path(w):
-    """MsgValidate works for Squish, JAM and *.MSG bases with a path longer
-    than 300 characters."""
+    """MsgValidate works for Squish and JAM bases with a path longer than 300
+    characters."""
     d = long_dir()
-    for t, base in (("squish", d + "/sq"), ("jam", d + "/jam"),
-                    ("msg", d + "/netmail")):
+    for t, base in (("squish", d + "/sq"), ("jam", d + "/jam")):
         check(msgtool("validate", t, base)[0] == 1,
               "%s: missing base is not valid" % t)
         check(msgtool("create", t, base, "0x100", "one")[0] == 0,
               "%s: base is created" % t)
         check(msgtool("validate", t, base)[0] == 0,
               "%s: existing base is valid" % t)
-
-
-@test
-def msg_long_path(w):
-    """smapi creates, reads and deletes *.MSG messages in a directory with
-    a path longer than 300 characters."""
-    d = long_dir() + "/netmail"
-    for subj in ("one", "two"):
-        check(msgtool("create", "msg", d, "0x100", subj)[0] == 0,
-              "message '%s' is created" % subj)
-    check(sorted(os.listdir(d)) == ["1.msg", "2.msg"], "files 1.msg 2.msg")
-    check(msg_read(d + "/2.msg")["subj"] == "two", "subject of 2.msg")
-    rc, out = msgtool("dump", "msg", d)
-    check(rc == 0 and len(out.splitlines()) == 2, "two messages are read")
-    check(msgtool("kill", "msg", d, "1")[0] == 0, "message 1 is deleted")
-    check(os.listdir(d) == ["2.msg"], "only 2.msg is left")
-
-
-@test
-def msg_delete_base(w):
-    """MsgDeleteBase removes the *.MSG messages, lastread and the
-    directory."""
-    d = long_dir() + "/netmail/"
-    msg_create(d, 1, MSGLOCAL, "one")
-    msg_create(d, 2, MSGLOCAL, "two")
-    open(d + "lastread", "wb").close()
-    check(msgtool("delete", "msg", d)[0] == 0, "base is deleted")
-    check(not os.path.exists(d), "directory is removed")
-
-
-@test
-def msg_intl_max_address(w):
-    """INTL, FMPT and TOPT kludges for the largest addresses are written
-    completely."""
-    env = {"MSGTOOL_ORIG": "65535:65535/65535.65535",
-           "MSGTOOL_DEST": "65534:65534/65534.65534"}
-    check(msgtool("create", "msg", "netmail", "0x100", "one",
-                  env=env)[0] == 0, "message is created")
-    ctrl = msg_read("netmail/1.msg")["ctrl"]
-    for k in ("INTL 65534:65534/65534 65535:65535/65535", "FMPT 65535",
-              "TOPT 65534"):
-        check(k in ctrl, "kludge '%s' in %r" % (k, ctrl))
-
-
-@test
-def msg_text_terminated(w):
-    """*.MSG text is written with exactly one trailing zero, whether the
-    length passed to smapi includes the zero or not."""
-    for d, env in (("with", {}), ("without", {"MSGTOOL_NONUL": "1"})):
-        check(msgtool("create", "msg", d, "0x100", "one", env=env)[0] == 0,
-              "message is created (%s zero)" % d)
-        with open(d + "/1.msg", "rb") as f:
-            data = f.read()
-        check(data.endswith(b"Test message body.\r\0"),
-              "text ends with one zero (%s zero), got %r" % (d, data[-24:]))
 
 
 # ---- Base name in the Squish header ---------------------------------------

@@ -341,11 +341,6 @@ int AddToLo(char * Txt)
     int ind;
     size_t size;
 
-    if(LoFile == NULL)
-    {
-        return FALSE;
-    }
-
     ind = 0;
 
     while(LoFile[ind] != 0)
@@ -418,10 +413,6 @@ int ReadLoFile(char * Name)
 {
     char TmtName[PATH_BUFF_SIZE];
     char * tmt2;
-
-    char * Line;
-    size_t Size;
-    size_t Len;
     FILE * fh;
 
     RSTRLCPY(TmtName, Name, BUFF_SIZE);
@@ -452,39 +443,15 @@ int ReadLoFile(char * Name)
         return FALSE;
     }
 
-    Size = 1024;
-    Len  = 0;
-    Line = (char *)malloc(Size);
-    CheckMem(Line);
-
-    while(fgets(Line + Len, (int)(Size - Len), fh) != NULL)
+    while(fgets(TmtName, sizeof(TmtName), fh) != NULL)
     {
-        Len += strlen(Line + Len);
-
-        if(Len == Size - 1 && Line[Len - 1] != '\n')
-        {
-            // The line is longer than the buffer, read the rest of it
-            Size *= 2;
-            Line  = (char *)realloc(Line, Size);
-            CheckMem(Line);
-            continue;
-        }
-
-        if((tmt2 = strchr(Line, '\n')) != NULL)
+        if((tmt2 = strchr(TmtName, '\n')) != NULL)
         {
             *tmt2 = '\0';
         }
 
-        AddToLo(Line);
-        Len = 0;
+        AddToLo(TmtName);
     }
-
-    if(Len != 0)
-    {
-        AddToLo(Line);
-    }
-
-    free(Line);
 
     if(!feof(fh))
     {
@@ -514,11 +481,6 @@ int SaveLoFile(char * Name)
     int rc;
     bool Empty;
     FILE * fh;
-
-    if(LoFile == NULL)
-    {
-        return FALSE;
-    }
 
     if(LoFile[0] == '\0')
     {
@@ -713,6 +675,7 @@ int PKT::Bsy(void)
 // --------------------------------------------------------------------
 static char _PKTName[PATH_BUFF_SIZE];
 
+// If it fails, the caller calls Clean().
 PKTrc PKT::Open(PKTMode m, char * pktFileName)
 {
     long PktSize;
@@ -737,7 +700,6 @@ PKTrc PKT::Open(PKTMode m, char * pktFileName)
 
         if(fh == NULL)
         {
-            DelBsy();
             return PKTERROR;
         }
 
@@ -750,23 +712,16 @@ PKTrc PKT::Open(PKTMode m, char * pktFileName)
 
     if(fh == NULL)
     {
-        DelBsy();
         return PKTERROR;
     }
 
     if(fseek(fh, 0L, SEEK_END) != 0)
     {
-        DelBsy();
-        fclose(fh);
-        fh = NULL;
         return PKTERROR;
     }
 
     if((PktSize = ftell(fh)) == -1)
     {
-        DelBsy();
-        fclose(fh);
-        fh = NULL;
         return PKTERROR;
     }
 
@@ -779,9 +734,6 @@ PKTrc PKT::Open(PKTMode m, char * pktFileName)
     {
         if(!AddToNullPkt)
         {
-            DelBsy();
-            fclose(fh);
-            fh = NULL;
             return NULLPKT;
         }
         else
@@ -792,17 +744,11 @@ PKTrc PKT::Open(PKTMode m, char * pktFileName)
 
     if(PktSize < (long)(sizeof(tPKTH) + 2))
     {
-        DelBsy();
-        fclose(fh);
-        fh = NULL;
         return BADPKT;
     }
 
     if(fseek(fh, 0, SEEK_SET) != 0)
     {
-        DelBsy();
-        fclose(fh);
-        fh = NULL;
         return PKTERROR;
     }
 
@@ -820,6 +766,7 @@ PKTrc PKT::AddMsg(cMSG & m, PKTMode mod, int Dest)
     time_t ltime;
     char Buff[PATH_BUFF_SIZE];
     char Subject[72];
+    size_t Written;
 
     if(!Bsy())
     {
@@ -847,7 +794,6 @@ PKTrc PKT::AddMsg(cMSG & m, PKTMode mod, int Dest)
             {
                 if(!MoveAttach(m, Buff))
                 {
-                    FreeLoFile();
                     return ATTERROR;
                 }
             }
@@ -855,7 +801,6 @@ PKTrc PKT::AddMsg(cMSG & m, PKTMode mod, int Dest)
             {
                 if(!CopyAttach(m, Buff))
                 {
-                    FreeLoFile();
                     return ATTERROR;
                 }
             }
@@ -877,7 +822,6 @@ PKTrc PKT::AddMsg(cMSG & m, PKTMode mod, int Dest)
             break;
 
         default:
-            FreeLoFile();
             Clean();
             return rc;
         }
@@ -1062,25 +1006,17 @@ PKTrc PKT::AddMsg(cMSG & m, PKTMode mod, int Dest)
         return PKTERROR;
     }
 
+    strcpy(Subject, m._Subject);
+
     if(StripPathInPKT && m.fFileAttach)
     {
-        StripAttachPath(m, Subject);
-    }
-    else
-    {
-        strcpy(Subject, m._Subject);
+        ChangePath(m, (char *)"");
     }
 
-    if(strlen(Subject) != 0)
-    {
-        if(fwrite(Subject, strlen(Subject), 1, fh) != 1)
-        {
-            Clean();
-            return PKTERROR;
-        }
-    }
+    Written = fwrite(m._Subject, strlen(m._Subject) + 1, 1, fh);
+    strcpy(m._Subject, Subject);
 
-    if(fwrite("\0", 1, 1, fh) != 1)
+    if(Written != 1)
     {
         Clean();
         return PKTERROR;
@@ -1093,12 +1029,6 @@ PKTrc PKT::AddMsg(cMSG & m, PKTMode mod, int Dest)
     }
 
     if(fwrite("\0\0", 2, 1, fh) != 1)
-    {
-        Clean();
-        return PKTERROR;
-    }
-
-    if(ferror(fh) != 0)
     {
         Clean();
         return PKTERROR;
@@ -1265,7 +1195,11 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
         return UNPACK_BAD;
     }
 
+    // ParseMem changes the text, but an attach is kept in the packet as it is
+    Text = strdup(Text);
+    CheckMem(Text);
     m.ParseMem(Text);
+    free(Text);
     m.DelLastOurVia();
 
     tmt++;
@@ -1287,22 +1221,7 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
     return UNPACK_OK;
 } // UnpackOneMsg
 
-// Applies BadPackets to a packet of the outbound. Returns FALSE if the
-// program has to exit.
-static int BadOutPkt(char * Name)
-{
-    if(BadPktMode == EXIT)
-    {
-        Log.Level(LOGE) << "   PKT '" << Name << "' is bad. Exit." << EOL;
-        return FALSE;
-    }
-
-    BadPkt(Name);
-    return TRUE;
-}
-
-// Unpacks a packet to TempMail. Returns FALSE if the packet is bad and the
-// program has to exit (BadPackets: Exit).
+// Unpacks a packet to TempMail. Returns FALSE if the packet is bad.
 int DoRepackFile(char * Name)
 {
     char * tmt, * tmt2;
@@ -1339,7 +1258,7 @@ int DoRepackFile(char * Name)
     {
         Log.Level(LOGE) << "Packet " << Name << " is wrong." << EOL;
         fclose(fh);
-        return BadOutPkt(Name);
+        return FALSE;
     }
 
     if(fseek(fh, 0, SEEK_SET) != 0)
@@ -1387,7 +1306,7 @@ int DoRepackFile(char * Name)
 
         case UNPACK_BAD:
             free(tmt2);
-            return BadOutPkt(Name);
+            return FALSE;
 
         case UNPACK_ERROR:
             free(tmt2);
@@ -1401,7 +1320,7 @@ int DoRepackFile(char * Name)
     {
         Log.Level(LOGE) << "   Error: Destroyed packet." << EOL;
         free(tmt2);
-        return BadOutPkt(Name);
+        return FALSE;
     }
 
     if(Keep == tmt2 + sizeof(tPKTH))
@@ -1506,12 +1425,7 @@ int DoRepackAPKT(char * Name)
 
             if(_FileInAPKT(&LoFile[ind]))
             {
-                if(!DoRepackFile(&LoFile[ind]))
-                {
-                    FreeLoFile();
-                    return FALSE;
-                }
-
+                DoRepackFile(&LoFile[ind]);
                 DelFromLo(&LoFile[ind]);
             }
         }
@@ -1596,22 +1510,24 @@ int DoRepackBundle(char * Name)
     {
         if(!DoRepackFile(Name))
         {
-            unlink(Buff);
-            exit(-1);
+            if(BadPktMode == EXIT)
+            {
+                Log.Level(LOGE) << "   PKT '" << Name << "' is bad. Exit." <<
+                                EOL;
+                unlink(Buff);
+                exit(-1);
+            }
+
+            BadPkt(Name);
         }
     }
 
-    if(!DoRepackAPKT(Name))
-    {
-        unlink(Buff);
-        exit(-1);
-    }
-
+    DoRepackAPKT(Name);
     unlink(Buff);
     return TRUE;
 } // DoRepackBundle
 
-int DoRepackDir(char * Name, bool AnyName = FALSE);
+int DoRepackDir(char * Name);
 
 int DoRepackPoints(char * Dir)
 {
@@ -1645,11 +1561,9 @@ int DoRepackPoints(char * Dir)
     return TRUE;
 } // DoRepackPoints
 
-// AnyName - do not check that the extension is a zone number or .pnt
-int DoRepackDir(char * Name, bool AnyName)
+int DoRepackDir(char * Name)
 {
     char fdir[PATH_BUFF_SIZE];
-    char * tmt;
     DIR * dd;
     struct dirent * ff;
     struct stat statb;
@@ -1659,54 +1573,6 @@ int DoRepackDir(char * Name, bool AnyName)
     if(strlen(Name) == 0)
     {
         return TRUE;
-    }
-
-    RSTRLCPY(fdir, Name, BUFF_SIZE);
-
-    if(fdir[strlen(fdir) - 1] == PATHDELIMC)
-    {
-        fdir[strlen(fdir) - 1] = '\0';
-    }
-
-    tmt = strrchr(fdir, '.');
-
-    if(tmt != NULL)
-    {
-        if(strrchr(tmt, PATHDELIMC) != NULL)
-        {
-            tmt = NULL;
-        }
-        else
-        {
-            tmt = tmt - fdir + Name;
-        }
-    }
-
-    if(tmt != NULL && !AnyName)
-    {
-        tmt++;
-        RSTRLCPY(fdir, tmt, BUFF_SIZE);
-        fdir[3] = '\0';
-
-        if(fdir[2] == PATHDELIMC)
-        {
-            fdir[2] = '\0';
-        }
-
-        if(fdir[1] == PATHDELIMC)
-        {
-            fdir[1] = '\0';
-        }
-
-        if(!StrIsXNum(fdir) && stricmp(fdir, "pnt") != 0)
-        {
-            return TRUE;
-        }
-    }
-
-    if(tmt == NULL || stricmp(tmt, "pnt" PATHDELIMS) != 0)
-    {
-        DoRepackPoints(Name);
     }
 
     Log.Level(LOGD) << "Unpack dir " << Name << " by mask *.?ut" << EOL;
@@ -1766,6 +1632,7 @@ int DoRepack(void)
     char Buff[PATH_BUFF_SIZE];
     char fname[PATH_BUFF_SIZE];
     char fdir[PATH_BUFF_SIZE];
+    char * tmt;
     DIR * dd;
     struct dirent * ff;
     struct stat statb;
@@ -1789,7 +1656,8 @@ int DoRepack(void)
 
     if(rc == 0 && S_ISDIR(statb.st_mode))
     {
-        DoRepackDir(Outbound, TRUE);
+        DoRepackPoints(Outbound);
+        DoRepackDir(Outbound);
     }
     else
     {
@@ -1811,7 +1679,11 @@ int DoRepack(void)
 
     while((ff = readdir(dd)) != NULL)
     {
-        if(fsCompareName(ff->d_name, fname) != 0)
+        tmt = strrchr(ff->d_name, '.');
+
+        // The extension is a hexadecimal number of the zone
+        if(fsCompareName(ff->d_name, fname) != 0 && tmt != NULL &&
+                StrIsXNum(tmt + 1))
         {
             RSTRLCPY(Buff, fdir, BUFF_SIZE);
             RSTRLCAT(Buff, ff->d_name, BUFF_SIZE);
@@ -1819,6 +1691,7 @@ int DoRepack(void)
 
             if(stat(dirslashbug(Buff), &statb) == 0 && S_ISDIR(statb.st_mode))
             {
+                DoRepackPoints(Buff);
                 DoRepackDir(Buff);
             }
         }
