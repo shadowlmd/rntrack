@@ -16,6 +16,7 @@
 import argparse
 import glob
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -63,6 +64,109 @@ class TestFailure(Exception):
 def check(cond, what):
     if not cond:
         raise TestFailure(what)
+
+
+class Skip(Exception):
+    """The test is not applicable to this build of RNtrack."""
+
+
+# --------------------------------------------------------------------------
+# Running RNtrack
+# --------------------------------------------------------------------------
+
+def is_win():
+    """The tested executable is a Windows one; it is run with $WINE."""
+    return ARGS.rntrack.lower().endswith(".exe")
+
+
+def unix_only(why):
+    if is_win():
+        raise Skip(why)
+
+
+def long_path(base, *names):
+    """Extend `base` up to the longest directory which a Windows build can
+    use (MAX_PATH is 260 characters with the names of files)."""
+    return os.path.join(base, "l" * (190 - len(base)), *names)
+
+
+def win_subjects(top, old, new):
+    """Replace path delimiters in the subjects of file attaches."""
+    for root, _, names in os.walk(top):
+        for n in names:
+            if not n.lower().endswith(".msg"):
+                continue
+            path = os.path.join(root, n)
+            with open(path, "r+b") as f:
+                hdr = f.read(190)
+                if len(hdr) < 190 or not hdr[186] & 0x10:
+                    continue
+                f.seek(72)
+                f.write(hdr[72:144].replace(old, new))
+
+
+def win_text_files(top, old, new):
+    """The same in ?LO and The Brake! .list files."""
+    for root, _, names in os.walk(top):
+        for n in names:
+            if re.search(r"\.([a-z]lo|list)$", n.lower()):
+                path = os.path.join(root, n)
+                with open(path, "rb") as f:
+                    data = f.read()
+                if old in data:
+                    with open(path, "r+b") as f:
+                        f.write(data.replace(old, new))
+
+
+def win_before():
+    """Tests use '/' in paths, Windows builds of RNtrack need '\\'."""
+    for name in os.listdir("."):
+        if name.endswith((".cfg", ".inc")):
+            with open(name, encoding="latin-1", newline="") as f:
+                cfg = f.read()
+            cfg = re.sub(r'"[^"\n]*"', lambda m: m.group(0).replace("/", "\\"),
+                         cfg)
+            with open(name, "w", encoding="latin-1", newline="") as f:
+                f.write(cfg)
+    win_subjects(".", b"/", b"\\")
+    win_text_files(".", b"/", b"\\")
+
+
+def win_after():
+    """Convert the results back. Names of files written by a Windows build
+    have upper case extensions (.MSG, .PKT, .PNT): the file system does not
+    distinguish the case there."""
+    for root, dirs, names in os.walk(".", topdown=False):
+        for n in names + dirs:
+            low = re.sub(r"\.(MSG|PKT|PNT)$", lambda m: m.group(0).lower(), n)
+            if low != n:
+                os.rename(os.path.join(root, n), os.path.join(root, low))
+    win_subjects(".", b"\\", b"/")
+    win_text_files(".", b"\\", b"/")
+    win_text_files(".", b".PKT", b".pkt")
+    if os.path.exists("rntrack.log"):
+        with open("rntrack.log", "rb") as f:
+            log = f.read()
+        log = log.replace(b"\r\n", b"\n").replace(b"\\", b"/")
+        with open("rntrack.log", "wb") as f:
+            f.write(re.sub(rb"\.(MSG|PKT|PNT)\b",
+                           lambda m: m.group(0).lower(), log))
+
+
+def launch(**kw):
+    """Run RNtrack with rntrack.cfg in the current directory."""
+    cmd = [ARGS.rntrack, "-c", "rntrack.cfg"]
+    # smapi leaks memory when reading JAM; that is not what is tested here
+    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    win = is_win()
+    if win:
+        cmd = os.environ.get("WINE", "wine").split() + cmd
+        win_before()
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True,
+                         errors="replace", timeout=60, **kw)
+    if win:
+        win_after()
+    return res
 
 
 # --------------------------------------------------------------------------
@@ -233,8 +337,12 @@ def run_rntrack(workdir, scandirs):
         os.makedirs(os.path.join(workdir, d), exist_ok=True)
     with open(os.path.join(workdir, "rntrack.cfg"), "w") as f:
         f.write(CONFIG_HEAD + scandirs)
-    res = subprocess.run([ARGS.rntrack, "-c", "rntrack.cfg"], cwd=workdir,
-                         capture_output=True, text=True)
+    cwd = os.getcwd()
+    os.chdir(workdir)
+    try:
+        res = launch()
+    finally:
+        os.chdir(cwd)
     with open(os.path.join(workdir, "rntrack.log"), errors="replace") as f:
         log = f.read()
     if ARGS.verbose:
@@ -745,6 +853,9 @@ def main():
         try:
             t(w)
             print("PASS  %s" % t.__name__)
+            ok = True
+        except Skip as e:
+            print("SKIP  %s: %s" % (t.__name__, e))
             ok = True
         except TestFailure as e:
             print("FAIL  %s: %s" % (t.__name__, e))

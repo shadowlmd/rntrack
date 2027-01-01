@@ -28,6 +28,7 @@ class LogStream
     uint cLogLevel;
     int NewLine;
 private:
+    void ShowText(const char * Text);
     void ShowLine(const char * format, ...)
 #ifdef __GNUC__
     __attribute__ ((format(printf, 2, 3)))

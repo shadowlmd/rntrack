@@ -51,7 +51,12 @@ def msgtool(*args, env=None):
 
 
 def long_dir():
-    """A directory with the path longer than 300 characters."""
+    """A directory with the path longer than 300 characters (for a Windows
+    build: as long as MAX_PATH allows)."""
+    if rt.is_win():
+        d = rt.long_path(os.getcwd())
+        os.makedirs(d)
+        return d
     d = os.path.join(os.getcwd(), "d" * 150, "e" * 150)
     os.makedirs(d)
     check(len(d) > 300, "path is long enough")
@@ -242,6 +247,9 @@ def main():
         try:
             t(w)
             print("PASS  %s" % t.__name__)
+            ok = True
+        except rt.Skip as e:
+            print("SKIP  %s: %s" % (t.__name__, e))
             ok = True
         except TestFailure as e:
             print("FAIL  %s: %s" % (t.__name__, e))

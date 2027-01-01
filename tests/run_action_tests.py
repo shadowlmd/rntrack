@@ -46,7 +46,8 @@ def call_runs_program(w):
     msg_create("netmail", 1, H_LOCAL, "Hello world")
     run(scan('Call "echo @Subject from @FromName @FromAddr > out.txt"'))
     with open("out.txt") as f:
-        check(f.read() == "Hello world from Tester 2:5030/1997.2\n",
+        # echo of cmd.exe keeps the space before '>'
+        check(f.read().rstrip() == "Hello world from Tester 2:5030/1997.2",
               "macros expanded")
 
 
@@ -57,7 +58,8 @@ def call_with_template_file(w):
     with open("call.tpl", "w") as f:
         f.write("Subject: @Subject\n")
     msg_create("netmail", 1, H_LOCAL, "Hello")
-    run(scan('Call "call.tpl" "msg.txt" "cp msg.txt copy.txt"'))
+    run(scan('Call "call.tpl" "msg.txt" "%s msg.txt copy.txt"' %
+             ("copy" if rt.is_win() else "cp")))
     with open("copy.txt") as f:
         check(f.read() == "Subject: Hello\n", "template written")
     check(not os.path.exists("msg.txt"), "template file deleted")
@@ -96,6 +98,9 @@ def main():
         try:
             t(w)
             print("PASS  %s" % t.__name__)
+            ok = True
+        except rt.Skip as e:
+            print("SKIP  %s: %s" % (t.__name__, e))
             ok = True
         except TestFailure as e:
             print("FAIL  %s: %s" % (t.__name__, e))

@@ -31,6 +31,10 @@
 #ifdef __NT__
     #include <io.h>
 #endif
+#ifdef __unix__
+    #include <sys/types.h>
+    #include <sys/stat.h>
+#endif
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -182,6 +186,7 @@ kwtable[] =
     {"SoftCheckInNodelists", _SOFTCHECKINNODELIST},
     {"CheckPoints:", _CHECKPOINTS},
     {"TrafficLogTemplate:", _TRAFFICLOGTEMPLATE},
+    {"StripPathInPKT", _STRIPPATHINPKT},
     {"Skip", _SKIP},
     {"Delete", _DELETE},
     {"Exit", _EXIT},
@@ -855,8 +860,8 @@ int SetSoftCheckInNodelists(void)
 
 int SetAPktDir(char * tmt)
 {
-    char Buff[1024];
-    char Buff2[1024];
+    char Buff[PATH_BUFF_SIZE];
+    char Buff2[PATH_BUFF_SIZE];
 
     if(APktDir != NULL)
     {
@@ -914,7 +919,7 @@ int SetCheckPoints(CheckPointsT pmode)
 
 int SetNodelistPath(char * tmt)
 {
-    char Buf[1024];
+    char Buf[PATH_BUFF_SIZE];
 
     if(strlen(tmt) == 0)
     {
@@ -1186,6 +1191,17 @@ int TakeChar(void)
         }
 
         LineNumber++;
+
+        if(strlen(CurrentLine) == MAXCFGLINE - 1 &&
+                CurrentLine[MAXCFGLINE - 2] != '\n' && !feof(fh))
+        {
+            Log.Level(LOGE) << "\nError in '" << ConfigFile << "' Line: " <<
+                            LineNumber << EOL;
+            Log.Level(LOGE) << "The line is longer than " <<
+                            (MAXCFGLINE - 2) << " characters." << EOL;
+            exit(-1);
+        }
+
         NeedLoad   = FALSE;
         Pos        = 0;
         CharNumber = 0;
@@ -1232,7 +1248,9 @@ int TakeChar(void)
 
 // --------------------------------------------------------------------
 
-void AddEnv(char * Buf, char * env)
+// Writes the value of the variable to Buf of Size bytes. Returns FALSE if it
+// does not fit.
+static bool AddEnv(char * Buf, size_t Size, char * env)
 {
     char * tmt;
 
@@ -1240,7 +1258,12 @@ void AddEnv(char * Buf, char * env)
 
     if(tmt != NULL)
     {
-        strcat(Buf, tmt);
+        if(strlen(tmt) >= Size)
+        {
+            return FALSE;
+        }
+
+        strcpy(Buf, tmt);
     }
     else if(StrIsXNum(env))
     {
@@ -1252,6 +1275,8 @@ void AddEnv(char * Buf, char * env)
     {
 //      strcat(Buf,env);
     }
+
+    return TRUE;
 }
 
 /*--------------------------------------------------------------------*/
@@ -1259,9 +1284,10 @@ void AddEnv(char * Buf, char * env)
 /*                                                                    */
 /*    Translate in string all '%blabla%' as environment variabless    */
 /*    and'%01%' as hexadecimal characters.                            */
+/*    Returns NULL if the result does not fit into Size bytes.        */
 /*--------------------------------------------------------------------*/
 
-char * PrepareString(char * tmt)
+static char * PrepareString(char * tmt, size_t Size)
 {
     char * tmt2, * c;
     static char Buff[MAXCFGLINE];
@@ -1271,6 +1297,12 @@ char * PrepareString(char * tmt)
 
     while(*tmt != '\0')
     {
+        // Up to 2 characters and zero are added here
+        if((size_t)(tmt2 - Buff) + 3 > Size)
+        {
+            return NULL;
+        }
+
         if(*tmt == '%')
         {
             tmt++;
@@ -1285,7 +1317,13 @@ char * PrepareString(char * tmt)
             if((c = strchr(tmt, '%')) != NULL)
             {
                 *c = '\0';
-                AddEnv(tmt2, tmt);
+
+                if(!AddEnv(tmt2, Size - (tmt2 - Buff), tmt))
+                {
+                    *c = '%';
+                    return NULL;
+                }
+
                 *c    = '%';
                 tmt   = c + 1;
                 tmt2 += strlen(tmt2);
@@ -1293,7 +1331,6 @@ char * PrepareString(char * tmt)
             else
             {
                 *tmt2++ = '%';
-                *tmt2++ = *tmt++;
                 *tmt2   = '\0';
                 continue;
             }
@@ -1317,6 +1354,7 @@ char * PrepareString(char * tmt)
 int yylex(void)
 {
     char * p;
+    char * Str;
 
     p = NULL;
 
@@ -1465,7 +1503,16 @@ int yylex(void)
             {
                 chpool[avail] = '\0';
                 avail -= (int)strlen(p);
-                strcpy(p, PrepareString(p));
+                Str    = PrepareString(p, MAXCFGLINE - avail);
+
+                if(Str == NULL)
+                {
+                    yyerror("String is too long.");
+                    LexStat = LEX_START;
+                    return LEXERR;
+                }
+
+                strcpy(p, Str);
                 avail += (int)(strlen(p) + 1);
                 yylval.ch = p;
                 LexStat   = LEX_START;
@@ -1500,14 +1547,45 @@ int yylex(void)
 /*--------------------------------------------------------------------*/
 extern int yychar;
 
+// Files which are being read now
+struct tInclude
+{
+    const char * Name;
+    tInclude * Prev;
+};
+
+static tInclude * IncludeStack = NULL;
+
+static bool SameFile(const char * Name1, const char * Name2)
+{
+#ifdef __unix__
+    struct stat st1, st2;
+
+    return stat(Name1, &st1) == 0 && stat(Name2, &st2) == 0 &&
+           st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino;
+#elif defined (__WATCOMC__) || defined (__MINGW32__) || defined (_MSC_VER)
+    char Full1[_MAX_PATH];
+    char Full2[_MAX_PATH];
+
+    return _fullpath(Full1, Name1, _MAX_PATH) != NULL &&
+           _fullpath(Full2, Name2, _MAX_PATH) != NULL &&
+           stricmp(Full1, Full2) == 0;
+#else
+    return stricmp(Name1, Name2) == 0;
+#endif
+}
+
 int SetInclude(const char * tmt)
 {
+    int rc;
     int sLineNumber;
     char * schpool;
     char * sCurrentLine;
 
     FILE * sFh;
     char * sConfigFile;
+    tInclude This;
+    tInclude * Inc;
 
     if(strlen(tmt) == 0)
     {
@@ -1521,6 +1599,21 @@ int SetInclude(const char * tmt)
         return -1;
     }
 
+    // The same file may be included again after it is closed, but not by
+    // itself
+    This.Name    = ConfigFile;
+    This.Prev    = IncludeStack;
+
+    for(Inc = &This; Inc != NULL; Inc = Inc->Prev)
+    {
+        if(SameFile(Inc->Name, tmt))
+        {
+            yyerror("The file includes itself.");
+            return -1;
+        }
+    }
+
+    IncludeStack = &This;
     sLineNumber  = LineNumber;
     sFh = fh;
     sConfigFile  = ConfigFile;
@@ -1529,10 +1622,9 @@ int SetInclude(const char * tmt)
     schpool      = chpool;
     sCurrentLine = CurrentLine;
 
-    if(ParseConfig(tmt) != 0)
-    {
-        return -1;
-    }
+    // The state is restored in any case: the caller frees it
+    rc = ParseConfig(tmt);
+    IncludeStack = This.Prev;
 
     LexStat     = LEX_START;
     chpool      = schpool;
@@ -1544,5 +1636,5 @@ int SetInclude(const char * tmt)
     free(ConfigFile);
     ConfigFile  = sConfigFile;
     NeedLoad    = TRUE;
-    return 0;
+    return rc == 0 ? 0 : -1;
 } // SetInclude

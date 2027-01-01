@@ -532,7 +532,7 @@ NormalMask::~NormalMask()
 
 void NormalMask::Print(void) const
 {
-    char fa1[40], fa2[40];
+    char fa1[200], fa2[40];
 
     CHP = 23302;
     Mask::Print();

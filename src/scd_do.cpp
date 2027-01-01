@@ -306,7 +306,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
     FA f;
     PKTrc rc;
     int rcc;
-    char Buff[BUFF_SIZE];
+    char Buff[PATH_BUFF_SIZE];
     size_t size;
 
     CHP = 7;
@@ -510,6 +510,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
 
                 if(!ReadLoFile(_f, _Flav))
                 {
+                    FileInbound = tmt2;
                     return FALSE;
                 }
 
@@ -517,6 +518,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
 
                 if(!SaveLoFile(_f, _Flav))
                 {
+                    FileInbound = tmt2;
                     return FALSE;
                 }
             }
@@ -582,6 +584,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
 
                 if(!ReadLoFile(_f, _Flav))
                 {
+                    FileInbound = tmt2;
                     return FALSE;
                 }
 
@@ -589,6 +592,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
 
                 if(!SaveLoFile(_f, _Flav))
                 {
+                    FileInbound = tmt2;
                     return FALSE;
                 }
             }
@@ -811,13 +815,12 @@ bool Action::Do(MSGBASE & b, cMSG & m)
             Log.Level(LOGE) << "Error: message " << b.MessageName() << " has Locked flag set and cannot be changed" << EOL;
             return FALSE;
         }
-        Kludge * TKlu;
-        char kName[SMALL_BUFF_SIZE];
-        RSTRLCPY(kName, "\1", SMALL_BUFF_SIZE);
-        RSTRLCAT(kName, _OutDir, SMALL_BUFF_SIZE);
-
-        TKlu = new Kludge(kName, _TplName);
-        m._Klu.AddToEnd(TKlu);
+        tmt = (char *)malloc(strlen(_OutDir) + 2);
+        CheckMem(tmt);
+        tmt[0] = '\1';
+        strcpy(tmt + 1, _OutDir);
+        m._Klu.AddToEnd(new Kludge(tmt, _TplName));
+        free(tmt);
 
         break;
 
@@ -847,7 +850,11 @@ bool Action::Do(MSGBASE & b, cMSG & m)
         }
 
         rcc = ExecP(tmt);
-        unlink(_OutDir);
+
+        if(_OutDir != NULL)
+        {
+            unlink(_OutDir);
+        }
 
         if(rcc < 0)
         {
@@ -933,6 +940,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
             }
             Log.Level(LOGE) << " flag set and will not be routed" << EOL;
             p.Clean();
+            FileInbound = tmt2;
             return TRUE;
         }
 
@@ -1076,6 +1084,7 @@ bool Action::Do(MSGBASE & b, cMSG & m)
         {
             Log.Level(LOGE) << "Error opening base '" <<
                             _Base->BaseName() << "'" << EOL;
+            delete d;
             return FALSE;
         }
 

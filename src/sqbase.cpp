@@ -382,7 +382,7 @@ char * SQUISH::ReadToMem(void)
 
 char * SQUISH::MessageName(void)
 {
-    static char Buff[2048];
+    static char Buff[PATH_BUFF_SIZE];
 
     CHP = 535;
     sprintf(Buff, "%s#%u(%u)", DirName, tMsgNum, MsgNum);

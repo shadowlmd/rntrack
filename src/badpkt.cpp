@@ -59,7 +59,7 @@ int SetBadPktMode(tBadMsgMode bpmode, char * bpath)
 
 int BadPkt(char * PktName)
 {
-    char Buff[BUFF_SIZE];
+    char Buff[PATH_BUFF_SIZE];
 
     Buff[0] = '\0';
 

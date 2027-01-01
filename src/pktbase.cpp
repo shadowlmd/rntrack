@@ -373,7 +373,7 @@ bool PKTBASE::CopyMessages(FILE * tf)
 bool PKTBASE::_Close(void)
 {
     uint Num;
-    char TempName[BUFF_SIZE];
+    char TempName[PATH_BUFF_SIZE];
     char * tmt;
     FILE * tf;
 
@@ -730,7 +730,7 @@ bool PKTBASE::Next(void)
 {
     int SIGN;
     size_t n;
-    char Buff[1024];
+    char Buff[PATH_BUFF_SIZE];
     struct dirent * de;
 
     Log.Level(LOGD) << "----- PKTBASE::Next() -----" << EOL;
@@ -795,7 +795,9 @@ bool PKTBASE::Next(void)
 
             if(fsCompareName(de->d_name, "*.[Pp][Kk][Tt]") != 0)
             {
-                sprintf(Buff, "%s" PATHDELIMS "%s", DirName, de->d_name);
+                RSTRLCPY(Buff, DirName, BUFF_SIZE);
+                RSTRLCAT(Buff, PATHDELIMS, BUFF_SIZE);
+                RSTRLCAT(Buff, de->d_name, BUFF_SIZE);
                 break;
             }
         }
@@ -891,7 +893,7 @@ bool PKTBASE::_Open(void)
     fh = fopen(PktName, "r+b");
 #ifdef __unix__
 
-    if(errno == EACCES)
+    if(fh == NULL && errno == EACCES)
     {
         Log.Level(LOGE) << "   Error _open PKT '" << PktName <<
                         "' - permission denied." << EOL;
@@ -1090,10 +1092,10 @@ char * PKTBASE::ReadToMem(void)
 
 char * PKTBASE::MessageName(void)
 {
-    static char Buff[2048];
+    static char Buff[PATH_BUFF_SIZE];
 
-    RSTRLCPY(Buff, "#", 2048);
-    RSTRLCAT(Buff, PktName, 2048);
+    RSTRLCPY(Buff, "#", BUFF_SIZE);
+    RSTRLCAT(Buff, PktName, BUFF_SIZE);
     sprintf(Buff + strlen(Buff), ":%u", MsgNum);
     return Buff;
 }
@@ -1337,7 +1339,7 @@ bool PKTBASE::CheckOut(void)
 
 char * PKTBASE::BaseName(void)
 {
-    static char Buff[BUFF_SIZE];
+    static char Buff[PATH_BUFF_SIZE];
 
     RSTRLCPY(Buff, "#", BUFF_SIZE);
 

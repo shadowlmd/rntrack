@@ -56,9 +56,7 @@ def run(body, head="", rc=0, outbound="out"):
         f.write(cfg + head + body)
     if os.path.exists("rntrack.log"):
         os.unlink("rntrack.log")
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
-    res = subprocess.run([ARGS.rntrack, "-c", "rntrack.cfg"], env=env,
-                         capture_output=True, text=True, errors="replace")
+    res = rt.launch()
     log = ""
     if os.path.exists("rntrack.log"):
         with open("rntrack.log", errors="replace") as f:
@@ -132,7 +130,12 @@ def attach_msg(subj, *kludges, num=1):
 
 
 def long_dir(name):
-    """An absolute directory path longer than 1024 characters."""
+    """An absolute directory path longer than 1024 characters (for a Windows
+    build: as long as MAX_PATH allows)."""
+    if rt.is_win():
+        d = rt.long_path(os.getcwd(), name)
+        os.makedirs(d, exist_ok=True)
+        return d
     d = os.path.join(os.getcwd(), *(["l" * 200] * 5), name)
     os.makedirs(d, exist_ok=True)
     check(len(d) > 1024, "path is long enough")
@@ -294,7 +297,8 @@ def poll(outbound):
     for head, name in (("", "13a60001.%slo"), ("UseASO\n", "2.5030.1.0.%slo"),
                        ("UseBrake\n", "fidonet.2.5030.1.0.%s.list")):
         for fl in FLAVOURS:
-            want = name % (fl.lower() if "%s.list" in name else BSO_EXT[fl])
+            ext = "f" if fl == "Normal" else BSO_EXT[fl]
+            want = name % (fl.lower() if "%s.list" in name else ext)
             msg_create("netmail", 1, H_LOCAL, "hello")
             run(scan("Poll %s 2:5030/1" % fl), head=head, outbound=outbound)
             check(files_in(outbound) == [want], "poll %s %s, got %s" %
@@ -528,23 +532,22 @@ def fbox_attach_all(fbox):
     check(subj() == "files/a.zip files/b.zip", "subject is not changed")
     for d in ("out", fbox, "files"):
         shutil.rmtree(d)
-    box, _, _ = fbox_attach(fbox, "MoveAttachFilebox Hold 2:5030/1", True)
-    check(subj() == "%s/a.zip %s/b.zip" % (box, box) or len(box) * 2 > 71,
-          "subject has the new path, got %r" % subj())
+    fbox_attach(fbox, "MoveAttachFilebox Hold 2:5030/1", True)
+    check(subj() == "files/a.zip files/b.zip", "subject is not changed, got "
+          "%r" % subj())
 
 
 @test
 def fbox_attach_actions(w):
     """RouteFilebox, CopyAttachFilebox, MoveAttachFilebox of a file
-    attach: the files go to the box and to ?LO; MoveAttachFilebox writes
-    the new path to the subject."""
+    attach: the files go to the box and to ?LO; the subject is not
+    changed."""
     fbox_attach_all("fbox")
 
 
 @test
 def fbox_attach_actions_long(w):
-    """The same with a FileBoxDir path longer than 1024 characters (the new
-    subject does not fit, so it is not changed)."""
+    """The same with a FileBoxDir path longer than 1024 characters."""
     fbox = long_dir("fbox")
     fbox_attach(fbox, "RouteFilebox Hold 2:5030/1", False)
     for d in ("out", fbox, "files"):
@@ -552,9 +555,8 @@ def fbox_attach_actions_long(w):
     fbox_attach(fbox, "CopyAttachFilebox Hold 2:5030/1", False)
     for d in ("out", fbox, "files"):
         shutil.rmtree(d)
-    _, _, log = fbox_attach(fbox, "MoveAttachFilebox Hold 2:5030/1", True)
+    fbox_attach(fbox, "MoveAttachFilebox Hold 2:5030/1", True)
     check(subj() == "files/a.zip files/b.zip", "subject is not changed")
-    check("too long" in log, "error about the subject in the log")
 
 
 @test
@@ -608,9 +610,35 @@ def change_path_long_dir(w):
 
 
 @test
+def to_lower_upper_path_oem(w):
+    """A Windows build changes the case of Russian letters in the OEM code
+    page."""
+    if not rt.is_win():
+        raise rt.Skip("Windows only")
+    name = "Files\\\u0424\u0430\u0439\u043b\u0440\u042f\u2591.zip"
+    old = os.environ.get("LC_ALL")
+    os.environ["LC_ALL"] = "ru_RU.UTF-8"
+    try:
+        for action, want in (("ToLowerPath", name.lower()),
+                             ("ToUpperPath", name.upper())):
+            msg_create("netmail", 1, H_LOCAL | H_FILE,
+                       name.encode("cp866").decode("latin-1"))
+            run(scan(action))
+            raw = rp.msg_raw_fields("netmail/1.msg")["subj"].split(b"\0")[0]
+            got = raw.decode("cp866").replace("/", "\\")
+            check(got == want, "%s: got %r" % (action, got))
+    finally:
+        if old is None:
+            del os.environ["LC_ALL"]
+        else:
+            os.environ["LC_ALL"] = old
+
+
+@test
 def to_lower_upper_path(w):
     """ToLowerPath, ToUpperPath change the case of ASCII letters only; bytes
     with the high bit set are kept."""
+    rt.unix_only("the case depends on the code page")
     name = b"Files/A\x80b\xe0.ZIP"
     msg_create("netmail", 1, H_LOCAL | H_FILE, name.decode("latin-1"))
     run(scan("ToLowerPath"))
@@ -634,25 +662,41 @@ def move_copy(dest, action, moved):
 
 @test
 def move_copy_attach(w):
-    """MoveAttach moves the files and writes the new path to the subject;
-    CopyAttach copies them and keeps the subject."""
+    """MoveAttach moves the files, CopyAttach copies them; the subject is
+    not changed (ChangePath does it)."""
     move_copy("copied", "CopyAttach", False)
     check(subj() == "files/a.zip files/b.zip", "subject is not changed")
     shutil.rmtree("files")
     move_copy("moved", "MoveAttach", True)
-    check(subj() == "moved/a.zip moved/b.zip", "subject has the new path, "
-          "got %r" % subj())
+    check(subj() == "files/a.zip files/b.zip", "subject is not changed, got "
+          "%r" % subj())
 
 
 @test
 def move_copy_attach_max_dir(w):
     """MoveAttach to a directory of the maximum length allowed in the config
-    (72 characters): the files are moved; the new subject does not fit, so
-    it is not changed and an error is logged."""
+    (72 characters): the files are moved though the new path would not fit
+    into the subject."""
     d = os.path.join(w, "d" * (71 - len(w)))
-    log = move_copy(d, "MoveAttach", True)
+    move_copy(d, "MoveAttach", True)
     check(subj() == "files/a.zip files/b.zip", "subject is not changed")
-    check("too long" in log, "error in the log")
+
+
+@test
+def skip_hidden_files(w):
+    """SkipHiddenFiles: only a hidden file does not exist for the mask."""
+    if not rt.is_win():
+        raise rt.Skip("Windows only")
+    attach_files("vis.zip", "hid.zip")
+    subprocess.run(os.environ.get("WINE", "wine").split() +
+                   ["attrib", "+h", "hid.zip"], check=True, timeout=60,
+                   capture_output=True)
+    attach_msg("vis.zip")
+    attach_msg("hid.zip", num=2)
+    log = run(scan('Display "Found: @Subject."', mask="* * * * * +x"),
+              head="SkipHiddenFiles\n")
+    check("Found: vis.zip." in log and "Found: hid.zip." not in log,
+          "log:\n" + log)
 
 
 @test
@@ -741,26 +785,26 @@ def unpack_outbound_long(w):
 
 
 def check_unpack_attach(apktdir, outbound):
+    """A file attach stays in the packet and its files stay in ?LO."""
     attach_files("files/a.zip")
     attach_msg("files/a.zip")
     head = 'APktDir: "%s"\n' % apktdir if apktdir else ""
     if apktdir:
         os.makedirs(apktdir, exist_ok=True)
     run(scan("Route Hold 2:5030/1"), head=head, outbound=outbound)
+    before = {f: read(os.path.join(outbound, f)) for f in files_in(outbound)}
+    apkts = files_in(apktdir) if apktdir else []
     unpack_run(head=head, outbound=outbound)
-    check([m["subj"] for m in rp.netmail()] == ["files/a.zip"],
-          "attach unpacked, got %r" % [m["subj"] for m in rp.netmail()])
+    check(rp.netmail() == [], "attach is not unpacked")
+    after = {f: read(os.path.join(outbound, f)) for f in files_in(outbound)}
+    check(before == after, "outbound is not changed")
     if apktdir:
-        check(files_in(apktdir) == [], "APKT removed")
-        lo = os.path.join(outbound, "13a60001.hlo")
-        check(not os.path.exists(lo) or "^" not in read(lo).decode(),
-              "APKT removed from ?LO")
+        check(files_in(apktdir) == apkts, "APKT is kept")
 
 
 @test
 def unpack_attach(w):
-    """Unpack of a file attach in ?UT and in APktDir (APKTs were never
-    unpacked)."""
+    """Unpack leaves a file attach in ?UT or APktDir and its ?LO."""
     check_unpack_attach(None, "out")
     for d in ("out", "files"):
         shutil.rmtree(d)
@@ -770,6 +814,150 @@ def unpack_attach(w):
 @test
 def unpack_attach_long(w):
     check_unpack_attach(long_dir("apkt"), long_dir("out"))
+
+
+def pkt_attach(subj, **kw):
+    m = bytearray(rp.pkt_msg(subj, **kw))
+    m[10] |= H_FILE
+    return bytes(m)
+
+
+@test
+def unpack_mixed_packet(w):
+    """Unpack of a packet with and without file attaches: the attaches stay
+    in the packet byte for byte, with the same header, in the same order;
+    ?LO is not changed. An attach may be marked only with ^AFLAGS FIL."""
+    a = pkt_attach("a.zip", body="Attach one")
+    b = pkt_attach("/x/b.zip", body="Attach two")
+    c = rp.pkt_msg("c.zip", body="\x01FLAGS FIL\rAttach three")
+    rp.pkt_write("out/13a60001.hut", [rp.pkt_msg("m1"), a, rp.pkt_msg("m2"),
+                                      b, c, rp.pkt_msg("m3")])
+    with open("out/13a60001.hlo", "w") as f:
+        f.write("/inb/a.zip\n^/x/b.zip\n")
+    ino = os.stat("out/13a60001.hut").st_ino
+    log = unpack_run()
+    check([m["subj"] for m in rp.netmail()] == ["m1", "m2", "m3"],
+          "other messages unpacked")
+    check(read("out/13a60001.hut") == rp.pkt_header() + a + b + c + b"\0\0",
+          "attaches are kept in the packet")
+    check(os.stat("out/13a60001.hut").st_ino == ino, "the same file")
+    check(lo_lines("out/13a60001.hlo") == ["/inb/a.zip", "^/x/b.zip"],
+          "?LO is not changed")
+    check(log.count("is left in the packet") == 3, "attaches in the log")
+    unpack_run()
+    check(len(rp.netmail()) == 3, "nothing is unpacked twice")
+
+
+@test
+def unpack_immediate(w):
+    """Unpack of Immediate packets."""
+    rp.pkt_write("out/13a60001.iut", [rp.pkt_msg("m1")])
+    unpack_run()
+    check([m["subj"] for m in rp.netmail()] == ["m1"], "unpacked")
+    check(files_in("out") == [], "packet and busy flag removed")
+
+
+@test
+def unpack_outbound_with_dot(w):
+    """Unpack of an outbound with a dot in the name: only the directories of
+    zones have to have a hex extension."""
+    unpack_bso(os.path.join(w, "fido.outb"))
+
+
+def unpack_bad(mode, rc=0):
+    data = rp.pkt_write("out/13a60001.hut", [
+        rp.pkt_msg("m1"), rp.pkt_msg(None, raw=rp.BROKEN), rp.pkt_msg("m3")])
+    os.makedirs("bad", exist_ok=True)
+    run('ScanDir: "netmail" Unpack\nMask: * * * * "nomatch" *\n'
+        'Action: Ignore\n', head="BadPackets: %s\n" % mode if mode else "",
+        rc=rc)
+    check(not os.path.exists("out/13a60001.bsy"), "busy flag removed")
+    return data
+
+
+@test
+def unpack_bad_packets(w):
+    """BadPackets is applied to a bad packet of the outbound; with Exit the
+    busy flag is not left."""
+    for mode, rc in ((None, 0), ("Skip", 0), ("Exit", 1)):
+        data = unpack_bad(mode, rc)
+        check(read("out/13a60001.hut") == data, "%s: packet is kept" % mode)
+    data = unpack_bad('Move "bad"')
+    got = files_in("bad")
+    check(len(got) == 1 and read("bad/" + got[0]) == data and
+          files_in("out") == [], "Move: packet moved, got %s" % got)
+    unpack_bad("Delete")
+    check(files_in("out") == [], "Delete: packet deleted")
+
+
+@test
+def unpack_write_error(w):
+    """Unpack: when the base is read only, the packet is kept."""
+    rt.unix_only("permissions")
+    if os.getuid() == 0:
+        return
+    data = rp.pkt_write("out/13a60001.hut", [rp.pkt_msg("m1")])
+    os.makedirs("netmail")
+    os.chmod("netmail", 0o555)
+    try:
+        unpack_run()
+    finally:
+        os.chmod("netmail", 0o755)
+    check(read("out/13a60001.hut") == data, "packet is kept")
+
+
+@test
+def unpack_brake(w):
+    """The Brake! packets are not unpacked (as before)."""
+    data = rp.pkt_write("out/fidonet.2.5030.1.0.hold.mail",
+                        [rp.pkt_msg("m1")])
+    unpack_run(head="UseBrake\n")
+    check(read("out/fidonet.2.5030.1.0.hold.mail") == data, "not changed")
+
+
+@test
+def strip_path_in_pkt(w):
+    """StripPathInPKT: the subject of a packed file attach has only the names
+    of the files, ?LO has the full paths."""
+    attach_files("files/a.zip", "files/b.zip")
+    attach_msg("files/a.zip files/b.zip")
+    msg_create("netmail", 2, H_LOCAL, "either/or")
+    run(scan("Route Hold 2:5030/1"), head="StripPathInPKT\n")
+    check([m["subj"] for m in pkt_msgs("out/13a60001.hut")] ==
+          [b"a.zip b.zip", b"either/or"], "path removed from attach only, got "
+          "%r" % [m["subj"] for m in pkt_msgs("out/13a60001.hut")])
+    check(lo_lines("out/13a60001.hlo") == ["files/a.zip", "files/b.zip"],
+          "?LO entries")
+
+
+@test
+def files_respect_umask(w):
+    """Created files follow the umask of the process."""
+    rt.unix_only("umask")
+    attach_files("files/a.zip")
+    attach_msg("files/a.zip")
+    old = os.umask(0o027)
+    try:
+        run(scan("Route Hold 2:5030/1"))
+    finally:
+        os.umask(old)
+    for n in ("13a60001.hut", "13a60001.hlo"):
+        check(os.stat("out/" + n).st_mode & 0o777 == 0o640, "%s has mode %o" %
+              (n, os.stat("out/" + n).st_mode & 0o777))
+
+
+@test
+def file_inbound_restored_after_locked(w):
+    """A Locked message of a ScanDir with its own FileInbound does not change
+    FileInbound of the next ScanDirs."""
+    attach_files("inb1/a.zip", "inb2/a.zip")
+    msg_create("net1", 1, H_LOCAL | H_FILE, "a.zip", "FLAGS LOK")
+    attach_msg("a.zip")
+    act = 'Mask: * * * * * *\nAction: Route Hold 2:5030/1\n'
+    run('ScanDir: "net1"\nFileInbound: "inb1"\n' + act +
+        'ScanDir: "netmail"\n' + act, head='FileInbound: "inb2"\n')
+    check(lo_lines("out/13a60001.hlo") == ["inb2/a.zip"], "global inbound, "
+          "got %r" % lo_lines("out/13a60001.hlo"))
 
 
 @test
@@ -845,6 +1033,9 @@ def main():
         try:
             t(w)
             print("PASS  %s" % t.__name__)
+            ok = True
+        except rt.Skip as e:
+            print("SKIP  %s: %s" % (t.__name__, e))
             ok = True
         except TestFailure as e:
             print("FAIL  %s: %s" % (t.__name__, e))

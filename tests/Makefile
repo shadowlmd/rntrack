@@ -24,17 +24,20 @@ BUILDDIR := build
 MAKEFILE_LNX := $(ROOTDIR)/MakeFiles/linux/Makefile
 
 SUITES ?= run_tests.py run_pkt_tests.py run_smapi_tests.py \
-          run_outbound_tests.py run_action_tests.py
+          run_outbound_tests.py run_action_tests.py run_bug_tests.py
 K ?=
+MINGW ?= x86_64-w64-mingw32
+WINE ?= wine
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all \
        -fno-omit-frame-pointer
 
 SMAPI_SRCS := $(wildcard $(SMAPIDIR)/src/*.c)
 
-.PHONY: all test asan perl clang c98 check test-only clean \
+.PHONY: all test asan perl clang mingw c98 check test-only clean \
         $(BUILDDIR)/normal/rntrack $(BUILDDIR)/asan/rntrack \
-        $(BUILDDIR)/perl/rntrack $(BUILDDIR)/clang/rntrack
+        $(BUILDDIR)/perl/rntrack $(BUILDDIR)/clang/rntrack \
+        $(BUILDDIR)/$(MINGW)/rntrack_w32.exe
 
 all: test
 
@@ -54,6 +57,11 @@ $(BUILDDIR)/perl/rntrack:
 
 $(BUILDDIR)/clang/rntrack:
 	$(RNT_MAKE) USE_CLANG=1
+
+$(BUILDDIR)/$(MINGW)/rntrack_w32.exe:
+	mkdir -p $(dir $@) && $(MAKE) -s -C $(dir $@) \
+	    -f $(ROOTDIR)/MakeFiles/mingw32/Makefile ROOTDIR=$(ROOTDIR) \
+	    TERM=msys CC=$(MINGW)-g++ smapi_CC=$(MINGW)-gcc
 
 c98:
 	mkdir -p $(BUILDDIR)/c98 && $(MAKE) -s -C $(BUILDDIR)/c98 \
@@ -98,6 +106,11 @@ perl: $(BUILDDIR)/perl/rntrack $(BUILDDIR)/normal/msgtool
 
 clang: $(BUILDDIR)/clang/rntrack $(BUILDDIR)/normal/msgtool
 	$(call run_suites,$(BUILDDIR)/clang/rntrack,$(BUILDDIR)/normal/msgtool)
+
+# Windows build under wine: make mingw [MINGW=i686-w64-mingw32] [WINE=wine]
+mingw: export WINE := $(WINE)
+mingw: $(BUILDDIR)/$(MINGW)/rntrack_w32.exe $(BUILDDIR)/normal/msgtool
+	$(call run_suites,$(BUILDDIR)/$(MINGW)/rntrack_w32.exe,$(BUILDDIR)/normal/msgtool)
 
 test-only: $(BUILDDIR)/normal/msgtool
 	$(call run_suites,$(RNTRACK),$(BUILDDIR)/normal/msgtool)

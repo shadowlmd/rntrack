@@ -15,7 +15,6 @@ import argparse
 import os
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 
@@ -110,10 +109,7 @@ def run(scandirs, bad_messages="Skip", rc=0):
         cfg += "BadMessages: %s\n" % bad_messages
     with open("rntrack.cfg", "w") as f:
         f.write(cfg + scandirs)
-    # smapi leaks memory when reading JAM; that is not what is tested here
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
-    res = subprocess.run([ARGS.rntrack, "-c", "rntrack.cfg"], env=env,
-                         capture_output=True, text=True, errors="replace")
+    res = rt.launch()
     log = ""
     if os.path.exists("rntrack.log"):
         with open("rntrack.log", errors="replace") as f:
@@ -583,6 +579,9 @@ def main():
         try:
             t(w)
             print("PASS  %s" % t.__name__)
+            ok = True
+        except rt.Skip as e:
+            print("SKIP  %s: %s" % (t.__name__, e))
             ok = True
         except TestFailure as e:
             print("FAIL  %s: %s" % (t.__name__, e))

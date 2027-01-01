@@ -504,6 +504,9 @@ int ScanDir::Do(void)
             Log.Level(LOGD) << "Current message: " << _Base->MessageName() <<
                             EOL;
 
+            // ReadMsg of some bases does not set errno for a bad message
+            errno = 0;
+
             if(!_Base->ReadMsg(m))
             {
                 if(errno == EACCES)
@@ -518,7 +521,10 @@ int ScanDir::Do(void)
 
                     if(errno == ENOENT)
                     {
-                        _Base->Close();
+                        Log.Level(LOGW) << "Message " <<
+                                        _Base->MessageName() <<
+                                        " has disappeared, skipped." << EOL;
+                        errno = 0;
                     }
                     else
                     {

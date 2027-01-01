@@ -258,42 +258,28 @@ void SetMsgAttr(unsigned short int & Attr, cMSG & m)
 
 void AddKluToChain(char * & cl, const char * Kn, const char * Kb)
 {
-    char * buff;
-    int olen;
+    size_t olen, klen;
+    char * p;
 
-    buff = (char *)malloc(60000);
-    CheckMem(buff);
+    olen = (cl != NULL) ? strlen(cl) : 0;
+    klen = ((Kn != NULL) ? strlen(Kn) : 0) +
+           ((Kb != NULL) ? strlen(Kb) : 0);
+    cl   = (char *)realloc(cl, olen + klen + 3); // a space, \r and zero
+    CheckMem(cl);
+    p    = cl + olen;
 
     if(Kb == NULL)
     {
-        sprintf(buff, "%s\r", Kn);
+        sprintf(p, "%s\r", Kn);
     }
     else if(Kn == NULL)
     {
-        sprintf(buff, "%s\r", Kb);
+        sprintf(p, "%s\r", Kb);
     }
     else
     {
-        sprintf(buff, "%s %s\r", Kn, Kb);
+        sprintf(p, "%s %s\r", Kn, Kb);
     }
-
-    olen = 0;
-
-    if(cl != NULL)
-    {
-        olen = (int)strlen(cl);
-        cl   = (char *)realloc(cl, olen + strlen(buff) + 1);
-        CheckMem(cl);
-        strcat(cl, buff);
-    }
-    else
-    {
-        cl = (char *)realloc(cl, strlen(buff) + 1);
-        CheckMem(cl);
-        strcpy(cl, buff);
-    }
-
-    free(buff);
 } // AddKluToChain
 
 // Native is a set of NATIVE_* flags stored in the message header by the
@@ -353,6 +339,7 @@ void PrepKluChain(char * & Ctrl, cMSG & m, bool IsKludge, unsigned int Native)
     CHP = 206;
 } // PrepKluChain
 
+// Does not close fh, the caller does
 bool WriteMsgBody(cMSG & m, FILE * fh)
 {
     char * Buff;
@@ -383,7 +370,6 @@ bool WriteMsgBody(cMSG & m, FILE * fh)
         {
             free(Ctrl);
             free(Buff);
-            fclose(fh);
             return FALSE;
         }
 
@@ -395,20 +381,18 @@ bool WriteMsgBody(cMSG & m, FILE * fh)
     {
         FSize = (unsigned int)strlen(m.Body());
 
-        if(fwrite(m.Body(), FSize, 1, fh) != 1)
+        if(FSize != 0 && fwrite(m.Body(), FSize, 1, fh) != 1)
         {
             free(Buff);
-            fclose(fh);
             return FALSE;
         }
 
-        if(*(m.Body() + FSize - 1) != '\r')
+        if(FSize == 0 || *(m.Body() + FSize - 1) != '\r')
         {
             if(fwrite("\r", 1, 1, fh) != 1)
             {
                 free(Buff);
-                fclose(fh);
-                return FALSE;
+                    return FALSE;
             }
         }
     }
@@ -424,7 +408,6 @@ bool WriteMsgBody(cMSG & m, FILE * fh)
         {
             free(Ctrl);
             free(Buff);
-            fclose(fh);
             return FALSE;
         }
 
@@ -439,7 +422,6 @@ bool WriteMsgBody(cMSG & m, FILE * fh)
 
     if(fwrite("\0", 1, 1, fh) != 1)
     {
-        fclose(fh);
         return FALSE;
     }
 
@@ -470,8 +452,16 @@ MSGASMSG::~MSGASMSG()
 
 // ---------------------------
 
+// The list of messages is an array indexed by the message number
+#define MAXMSGNUM 99999999
+
 void MSGASMSG::AddToMask(unsigned int Num)
 {
+    if(Num == 0 || Num > MAXMSGNUM)
+    {
+        return;
+    }
+
     if(Num > MaxNum)
     {
         MsgMask = (char *)realloc(MsgMask, Num + 1);
@@ -513,7 +503,8 @@ void MSGASMSG::Clear(void)
 
 bool MSGASMSG::Set(char * Dir, int BaseType)
 {
-    char Buff[1024];
+    char * Buff;
+    FILE * fh;
 
     BaseType++;
     CHP = 218;
@@ -535,9 +526,19 @@ bool MSGASMSG::Set(char * Dir, int BaseType)
         strcat(DirName, PATHDELIMS);
     }
 
+    // Create the missing directories of the path
+    Buff = (char *)malloc(strlen(DirName) + 6);
+    CheckMem(Buff);
     strcpy(Buff, DirName);
     strcat(Buff, "0.ftr");
-    fcopen(Buff, "rb");
+    fh = fcopen(Buff, "rb");
+
+    if(fh != NULL)
+    {
+        fclose(fh);
+    }
+
+    free(Buff);
 
     if(!DirExists(Dir))
     {
@@ -629,7 +630,17 @@ bool MSGASMSG::Rewind(void)
             if(StrIsNum(bb))
             {
                 Log.Level(LOGD) << bb << " is a number. Add to list." << EOL;
-                AddToMask(atoi(bb));
+
+                // Too long numbers do not fit into unsigned int
+                if(strlen(bb) > 9 || atoi(bb) == 0 || atoi(bb) > MAXMSGNUM)
+                {
+                    Log.Level(LOGW) << "Message " << DirName << pp->d_name <<
+                                    " has invalid number, skipped." << EOL;
+                }
+                else
+                {
+                    AddToMask(atoi(bb));
+                }
             }
         }
     }
@@ -667,8 +678,8 @@ bool MSGASMSG::Rewind(void)
 bool MSGASMSG::Renumber(void)
 {
     unsigned int Num, NewNum;
-    char Buff[1024];
-    char Buff2[1024];
+    char Buff[PATH_BUFF_SIZE];
+    char Buff2[PATH_BUFF_SIZE];
 
     Log.Level(LOGD) << EOL;
     Log.Level(LOGD) << "Do Renumber for base '" << DirName << "'" << EOL;
@@ -734,7 +745,7 @@ bool MSGASMSG::Renumber(void)
 
 bool MSGASMSG::DeleteMsg(void)
 {
-    char Buff[1024];
+    char Buff[PATH_BUFF_SIZE];
 
     if(MsgMask[MsgNum] == 0)
     {
@@ -761,7 +772,7 @@ char * MSGASMSG::ReadToMem(void)
     char * Buff;
     unsigned long FSize;
 
-    Buff = (char *)malloc(4096);
+    Buff = (char *)malloc(PATH_BUFF_SIZE);
     CheckMem(Buff);
     sprintf(Buff, "%s%u" MsgExtension, DirName, MsgNum);
     fh = fopen(Buff, "rb");
@@ -808,7 +819,7 @@ char * MSGASMSG::ReadToMem(void)
 
 char * MSGASMSG::MessageName(void)
 {
-    static char Buff[2048];
+    static char Buff[PATH_BUFF_SIZE];
 
     sprintf(Buff, "%s%u" MsgExtension, DirName, MsgNum);
     return Buff;
@@ -822,7 +833,7 @@ bool MSGASMSG::WriteFromMem(char * Buff)
     unsigned long FSize;
     unsigned int Num;
     char * b;
-    char tmt[1024];
+    char tmt[PATH_BUFF_SIZE];
 
     Num = MaxNum;
 
@@ -832,9 +843,8 @@ bool MSGASMSG::WriteFromMem(char * Buff)
         sprintf(tmt, "%s%u" MsgExtension, DirName, Num);
     }
     while(access(tmt, F_OK) == 0);
-    AddToMask(Num);
 
-    b = (char *)malloc(4096);
+    b = (char *)malloc(PATH_BUFF_SIZE);
     CheckMem(b);
     sprintf(b, "%s%u" MsgExtension, DirName, Num);
     fh = fopen(b, "wb");
@@ -852,28 +862,38 @@ bool MSGASMSG::WriteFromMem(char * Buff)
         if(fwrite(Buff + sizeof(FSize), FSize, 1, fh) != 1)
         {
             fclose(fh);
+            unlink(tmt);
             return FALSE;
         }
     }
 
-    fclose(fh);
+    if(fclose(fh) != 0)
+    {
+        unlink(tmt);
+        return FALSE;
+    }
+
+    AddToMask(Num);
     return TRUE;
 } // WriteFromMem
 
 // ---------------------------
 
+// If FALSE is returned, errno is EACCES if the message is locked, ENOENT if
+// it does not exist any more, and 0 if it is bad.
 bool MSGASMSG::ReadMsg(cMSG & m)
 {
     MsgHeader Hdr;
     FILE * fh;
     char * Buff;
     unsigned long FSize;
+    char Date[21];
     int i;
 
 //s_stat tmp_stat;
 
     CHP  = 222;
-    Buff = (char *)malloc(4096);
+    Buff = (char *)malloc(PATH_BUFF_SIZE);
     CheckMem(Buff);
     sprintf(Buff, "%s%u" MsgExtension, DirName, MsgNum);
 
@@ -904,6 +924,7 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         }
 
         free(Buff);
+        errno = (i == EACCES || i == ENOENT) ? i : 0;
         return FALSE;
     }
 
@@ -917,6 +938,7 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) << "Unable to read message header, Errno: " << i <<
                         EOL;
         fclose(fh);
+        errno = 0;
         return FALSE;
     }
 
@@ -943,7 +965,9 @@ bool MSGASMSG::ReadMsg(cMSG & m)
                  sizeof(Hdr.FromName), "FromName", MessageName());
     CopyMsgField(m._ToName, sizeof(m._ToName), Hdr.ToName,
                  sizeof(Hdr.ToName), "ToName", MessageName());
-    m._Time      = ToTime(Hdr.DateTime);
+    memcpy(Date, Hdr.DateTime, 20);
+    Date[20]     = '\0';
+    m._Time      = ToTime(Date);
     m._Cost      = Hdr.Cost;
     m._ReplyTo   = Hdr.ReplyTo;
     m._TimesRead = Hdr.TimesRead;
@@ -966,6 +990,7 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) << "Unable to seek to end of message, Errno: " << i <<
                         EOL;
         fclose(fh);
+        errno = 0;
         return FALSE;
     }
 
@@ -993,6 +1018,7 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) <<
                         "Unable to seek to beginning of message, Errno: " << i << EOL;
         fclose(fh);
+        errno = 0;
         return FALSE;
     }
 
@@ -1009,6 +1035,7 @@ bool MSGASMSG::ReadMsg(cMSG & m)
         Log.Level(LOGE) << "Unable to read message body, Errno: " << i << EOL;
         free(Buff);
         fclose(fh);
+        errno = 0;
         return FALSE;
     }
 
@@ -1030,7 +1057,7 @@ bool MSGASMSG::WriteOneMsg(unsigned int Num, cMSG & m)
 
 
     CHP  = 23701;
-    Buff = (char *)malloc(40960);
+    Buff = (char *)malloc(PATH_BUFF_SIZE);
     CHP  = 23702;
     CheckMem(Buff);
     CHP = 23703;
@@ -1100,7 +1127,12 @@ bool MSGASMSG::WriteOneMsg(unsigned int Num, cMSG & m)
     }
 
     CHP = 23711;
-    fclose(fh);
+
+    if(fclose(fh) != 0)
+    {
+        return FALSE;
+    }
+
     CHP = 23712;
     AddToMask(Num);
     return TRUE;
@@ -1118,7 +1150,7 @@ bool MSGASMSG::WriteMsg(cMSG & m)
 bool MSGASMSG::WriteNewMsg(cMSG & m)
 {
     unsigned int Num;
-    char Buff[1024];
+    char Buff[PATH_BUFF_SIZE];
 
     Num = MaxNum;
 
@@ -1128,8 +1160,15 @@ bool MSGASMSG::WriteNewMsg(cMSG & m)
         sprintf(Buff, "%s%u" MsgExtension, DirName, Num);
     }
     while(access(Buff, F_OK) == 0);
-    AddToMask(Num);
-    return WriteOneMsg(Num, m);
+
+    if(!WriteOneMsg(Num, m))
+    {
+        // Do not leave a part of the message
+        unlink(Buff);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 // ---------------------------

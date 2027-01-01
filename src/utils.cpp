@@ -46,6 +46,7 @@
 #include "mytypes.hpp"
 #include "constant.hpp"
 #include "utils.hpp"
+#include "string.hpp"
 #include "vars.hpp"
 #include "wildmat.hpp"
 
@@ -112,7 +113,7 @@ int StrIsXNum(char * Str)
 {
     while(*Str != '\0')
     {
-        if(isxdigit(*Str) == 0)
+        if(isxdigit((uchar) * Str) == 0)
         {
             return FALSE;
         }
@@ -197,10 +198,10 @@ FILE * fcopen(const char * Name, const char * Mode)
 {
 // Open file and create path if need.
     char * tmt;
-    char Buff[1024];
+    char * Buff;
 
-    umask(0);
-    strcpy(Buff, Name);
+    Buff = strdup(Name);
+    CheckMem(Buff);
     tmt = strrchr(Buff, PATHDELIMC);
 
     if(tmt != NULL)
@@ -220,6 +221,7 @@ FILE * fcopen(const char * Name, const char * Mode)
         mymkdir(Buff);
     }
 
+    free(Buff);
     return fopen(Name, Mode);
 } // fcopen
 
@@ -443,7 +445,7 @@ const char * dirslashbug(const char * dirname)
 
 //   len = GetFullPathName(dirname, MAX_PATH, newname, &p);
 //   if ((len > 3) && (newname[len-1] == PATHDELIMC)) {
-    strcpy(newname, dirname);
+    my_strlcpy(newname, dirname, MAX_PATH);
     len = (int)strlen(newname);
 
     if((len > 1) && (newname[len - 1] == PATHDELIMC))
@@ -461,8 +463,8 @@ int fsCompareName(const char * Name, const char * Mask)
 #else
     char NewName[MAX_PATH];
     char NewMask[MAX_PATH];
-    strcpy(NewName, Name);
-    strcpy(NewMask, Mask);
+    my_strlcpy(NewName, Name, MAX_PATH);
+    my_strlcpy(NewMask, Mask, MAX_PATH);
     strupr(NewName);
     strupr(NewMask);
     return wildmat(NewName, NewMask);
