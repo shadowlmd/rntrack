@@ -920,6 +920,13 @@ int SetAPktDir(char * tmt)
     }
 
     APktDir = strdup(tmt);
+    CheckMem(APktDir);
+
+    if(APktDir[strlen(APktDir) - 1] == PATHDELIMC)
+    {
+        APktDir[strlen(APktDir) - 1] = '\0';
+    }
+
     return 0;
 } // SetAPktDir
 

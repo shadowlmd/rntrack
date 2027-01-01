@@ -1191,10 +1191,11 @@ static char * GetPktString(char * Src, char * End, char * Dst,
     return s + 1;
 } // GetPktString
 
-typedef enum {UNPACK_OK, UNPACK_BAD, UNPACK_ERROR} UnpackRc;
+typedef enum {UNPACK_OK, UNPACK_SKIP, UNPACK_BAD, UNPACK_ERROR} UnpackRc;
 
 // Unpacks the message at tmt to TempMail, End points past the end of the
-// packet data. Moves tmt past the message.
+// packet data. Moves tmt past the message. Returns UNPACK_SKIP if the message
+// has to stay in the packet.
 static UnpackRc UnpackOneMsg(char * & tmt, char * End)
 {
     cMSG m;
@@ -1254,9 +1255,9 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
 
     tmt++;
 
-    if(m.fFileAttach)
+    if(m.fFileAttach && !TakeAttachFromLo(m))
     {
-        TakeAttachFromLo(m);
+        return UNPACK_SKIP;
     }
 
     if(!TempMail->WriteNewMsg(m))
@@ -1269,11 +1270,39 @@ static UnpackRc UnpackOneMsg(char * & tmt, char * End)
     return UNPACK_OK;
 } // UnpackOneMsg
 
+// Writes back the packet with skipped messages only
+static UnpackRc WriteKept(char * Name, char * Pkt, size_t Size)
+{
+    FILE * fh;
+    bool ok;
+
+    fh = fcopen(Name, "wb");
+    ok = fh != NULL;
+
+    if(ok)
+    {
+        // The packet ends with two nulls
+        ok = fwrite(Pkt, Size, 1, fh) == 1 && fwrite("\0", 2, 1, fh) == 1;
+        ok = fclose(fh) == 0 && ok;
+    }
+
+    if(!ok)
+    {
+        Log.Level(LOGE) << "Error writing " << Name << EOL;
+        return UNPACK_ERROR;
+    }
+
+    return UNPACK_SKIP;
+} // WriteKept
+
 // Unpacks a packet to TempMail and takes its files from ?LO, which has to be
-// read. If the packet is not unpacked, ?LO is not changed.
+// read. Skipped messages stay in the packet and their files in ?LO. If the
+// packet is not unpacked, ?LO is not changed.
 static UnpackRc DoRepackFile(char * Name)
 {
     char * tmt, * tmt2;
+    char * Msg, * Kept;
+    char * LoPrev;
     FILE * fh;
     long PktSize;
     size_t LoSize;
@@ -1342,11 +1371,24 @@ static UnpackRc DoRepackFile(char * Name)
     LoOrig = (char *)malloc(LoSize);
     CheckMem(LoOrig);
     memcpy(LoOrig, LoFile, LoSize);
-    rc = UNPACK_OK;
+    LoPrev = (char *)malloc(LoSize);
+    CheckMem(LoPrev);
+    Kept = tmt;
+    rc   = UNPACK_OK;
 
     while(rc == UNPACK_OK && tmt < tmt2 + PktSize && *tmt == '\2')
     {
+        Msg = tmt;
+        memcpy(LoPrev, LoFile, LoSize);
         rc = UnpackOneMsg(tmt, tmt2 + PktSize);
+
+        if(rc == UNPACK_SKIP)
+        {
+            memcpy(LoFile, LoPrev, LoSize);
+            memmove(Kept, Msg, tmt - Msg);
+            Kept += tmt - Msg;
+            rc    = UNPACK_OK;
+        }
     }
 
     // After the last message the packet ends with nulls. Anything else means
@@ -1357,15 +1399,21 @@ static UnpackRc DoRepackFile(char * Name)
         rc = UNPACK_BAD;
     }
 
-    if(rc == UNPACK_OK)
+    if(rc == UNPACK_OK && Kept != tmt2 + sizeof(tPKTH))
+    {
+        rc = WriteKept(Name, tmt2, Kept - tmt2);
+    }
+    else if(rc == UNPACK_OK)
     {
         unlink(Name);
     }
-    else
+
+    if(rc == UNPACK_BAD || rc == UNPACK_ERROR)
     {
         memcpy(LoFile, LoOrig, LoSize);
     }
 
+    free(LoPrev);
     free(LoOrig);
     free(tmt2);
     return rc;
@@ -1374,7 +1422,6 @@ static UnpackRc DoRepackFile(char * Name)
 static int _FileInAPKT(char * FName)
 {
     char Buff[PATH_BUFF_SIZE];
-    char Dir[PATH_BUFF_SIZE];
     char * tmt;
 
     Log.Level(LOGD) << "_FileInAPKT: Check '" << FName << "' in APKT dir?" <<
@@ -1387,14 +1434,7 @@ static int _FileInAPKT(char * FName)
         *tmt = '\0';
     }
 
-    RSTRLCPY(Dir, APktDir, BUFF_SIZE);
-
-    if(Dir[strlen(Dir) - 1] == PATHDELIMC)
-    {
-        Dir[strlen(Dir) - 1] = '\0';
-    }
-
-    if(stricmp(Buff, Dir) != 0)
+    if(stricmp(Buff, APktDir) != 0)
     {
         return FALSE;
     }
@@ -1540,7 +1580,7 @@ int DoRepackBundle(char * Name)
 
         rc = DoRepackFile(Name);
 
-        if(rc == UNPACK_OK && !SaveLoFile(Name))
+        if((rc == UNPACK_OK || rc == UNPACK_SKIP) && !SaveLoFile(Name))
         {
             Log.Level(LOGE) << "Unable to save ?lo file" << EOL;
         }
@@ -1719,8 +1759,7 @@ int DoRepack(void)
         tmt = strrchr(ff->d_name, '.');
 
         // The extension is a hexadecimal number of the zone
-        if(fsCompareName(ff->d_name, fname) != 0 && tmt != NULL &&
-                StrIsXNum(tmt + 1))
+        if(fsCompareName(ff->d_name, fname) != 0 && StrIsXNum(tmt + 1))
         {
             RSTRLCPY(Buff, fdir, BUFF_SIZE);
             RSTRLCAT(Buff, ff->d_name, BUFF_SIZE);

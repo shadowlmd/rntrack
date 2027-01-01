@@ -924,14 +924,6 @@ void cMSG::AddKludge(const char * & Txt)
         *p = '\0';
         p--;
     }
-    CHP = 305;
-
-    if(strlen(tmt) == 0)
-    {
-        free(tmt);
-        return;
-    }
-
     CHP  = 306;
     tmt2 = strdup(tmt);
     p    = tmt;

@@ -231,17 +231,15 @@ int _TakeFromLo(char * Buff)
 {
     char Name[PATH_BUFF_SIZE];
     char * Path;
-    char Mark;
 
     RSTRLCPY(Name, Buff, BUFF_SIZE);
     Path = TakeFromLo(FullName(Buff));
-    Mark = '\0';
 
     if(Path != NULL)
     {
         if(*Path == '^' || *Path == '#')
         {
-            Mark = *Path++;
+            LoMark = *Path++;
         }
 
         if(stricmp(FullName(Name), Path) != 0)
@@ -257,11 +255,11 @@ int _TakeFromLo(char * Buff)
 
     if(strlen(NewSubj) + strlen(Name) + 1 > 72)
     {
+        Log.Level(LOGE) << "   Path '" << Name << "' does not fit into the "
+                        "subject, the message is not unpacked." << EOL;
         return FALSE;
     }
 
-    // The flags are common for all files of the message
-    LoMark = (NewSubj[0] == '\0' || Mark == LoMark) ? Mark : '\0';
     strcat(NewSubj, Name);
     strcat(NewSubj, " ");
     return TRUE;
@@ -613,10 +611,17 @@ int AddFboxAttachToLo(cMSG & m, char * path)
 }
 
 // Takes the files of the unpacked message from ?LO. Changes the subject if
-// RNtrack would not find them by it, and sets KFS and TFS as ?LO says.
+// RNtrack would not find them by it, and sets KFS and TFS as ?LO says. Returns
+// FALSE if the new subject is too long.
 int TakeAttachFromLo(cMSG & m)
 {
+    if(m._Subject[strspn(m._Subject, " ")] == '\0')
+    {
+        return TRUE;    // No files
+    }
+
     memset(NewSubj, 0, 73);
+    LoMark = '\0';
 
     if(!ForAllFiles(&_TakeFromLo, m))
     {

@@ -945,15 +945,162 @@ def unpack_attach_flags(w):
                 check(("DIR" in flags) == ("DIR" in klu), "DIR " + what)
                 run(scan("Route Hold 2:5030/1"))
                 check(lo_lines("out/13a60001.hlo") == lo, "Route " + what)
-    # the flag is common for all files of a message, nothing is deleted in vain
-    for lo in (["^" + two[0], two[1]], [two[0], "^" + two[1]]):
+    # one of the files is already sent
+    for lo in (["~" + two[0], "^" + two[1]], ["^" + two[0]]):
         unpack_attach_case([" ".join(two)], lo, [" ".join(two)], files=two)
-        check("KFS" not in "".join(msg_read("netmail/1.msg")["ctrl"]),
-              "no KFS")
+        check(any("KFS" in c for c in msg_read("netmail/1.msg")["ctrl"]),
+              "%r: KFS" % lo)
     # one file in two messages with different flags
     unpack_attach_case([fa, fa], [fa, "^" + fa], [fa, fa])
     check([any("KFS" in c for c in m["ctrl"]) for m in rp.netmail()] ==
           [False, True], "KFS of the second message only")
+
+
+@test
+def unpack_attach_too_long(w):
+    """Unpack: if the path does not fit into the subject, the message stays in
+    the packet and its files in ?LO. Other messages are unpacked."""
+    d = "files/" + "d" * 40
+    names = [d + "/a.zip", d + "/b.zip"]
+    for apkt in (False, True):
+        for bad in ([1], [0, 3], [4], [0, 1, 2, 3, 4]):
+            for x in ("out", "netmail", "files", "apkt"):
+                shutil.rmtree(x, ignore_errors=True)
+            os.makedirs("apkt")
+            attach_files("files/c.zip", *names)
+            long_msg = pkt_attach("a.zip b.zip", body="Long")
+            msgs = [rp.pkt_msg("m1"), pkt_attach("c.zip"), rp.pkt_msg("m2"),
+                    pkt_attach("  "), rp.pkt_msg("m3")]
+            want = ["m1", "files/c.zip", "m2", "", "m3"]
+            for n in bad:
+                if len(bad) == 5:
+                    msgs[n], want[n] = long_msg, None
+                else:
+                    msgs[n] = msgs[n] + long_msg
+            want = [x for x in want if x is not None]
+            pkt = "apkt/12345678.pkt" if apkt else "out/13a60001.hut"
+            os.makedirs("out")
+            rp.pkt_write(pkt, msgs)
+            keep = ["^" + x for x in names]
+            if apkt:
+                keep.append("^" + pkt)
+            lo = (["^files/c.zip"] if len(bad) < 5 else []) + keep
+            with open("out/13a60001.hlo", "w") as f:
+                f.write("\n".join(lo) + "\n")
+            head = 'APktDir: "apkt"\n' if apkt else ""
+            what = "apkt %s, %r: " % (apkt, bad)
+            left = rp.pkt_header() + long_msg * len(bad) + b"\0\0"
+            for _ in range(2):    # the second run changes nothing
+                log = unpack_run(head)
+                got = [m["subj"].strip() for m in rp.netmail()]
+                check(got == want, what + "unpacked %r\n%s" % (got, log))
+                check(read(pkt) == left, what + "message is kept")
+                check(lo_lines("out/13a60001.hlo") == keep, what + "?LO %r" %
+                      lo_lines("out/13a60001.hlo"))
+                check("does not fit into the subject" in log, what + log)
+
+
+LONG_DIR = "files/" + "d" * 40
+LONG_LO = ["^" + LONG_DIR + "/a.zip", "^" + LONG_DIR + "/b.zip"]
+
+
+def long_case(*msgs):
+    """A packet: m1, an attach whose path does not fit into the subject,
+    `msgs`. Returns the data of the packet."""
+    for d in ("out", "netmail", "files", "bad"):
+        shutil.rmtree(d, ignore_errors=True)
+    os.makedirs("bad")
+    attach_files("files/c.zip", *[x[1:] for x in LONG_LO])
+    data = rp.pkt_write("out/13a60001.hut", [
+        rp.pkt_msg("m1"), pkt_attach("a.zip b.zip", body="Long")] +
+        list(msgs))
+    with open("out/13a60001.hlo", "w") as f:
+        f.write("^files/c.zip\n" + "\n".join(LONG_LO) + "\n")
+    return data
+
+
+def subjects():
+    return [m["subj"] for m in rp.netmail()]
+
+
+@test
+def unpack_skipped_later(w):
+    """A message left in the packet is complete: it is unpacked when its files
+    can be found, and Route adds other messages to the same packet."""
+    long_case(pkt_attach("c.zip"))
+    unpack_run()
+    check(subjects() == ["m1", "files/c.zip"], "unpacked %r" % subjects())
+    run(scan("Route Hold 2:5030/1"))
+    got = [m["subj"].replace(b"\\", b"/")
+           for m in pkt_msgs("out/13a60001.hut")]
+    check(got == [b"a.zip b.zip", b"m1", b"files/c.zip"], "packet %r" % got)
+    check(sorted(x.lstrip("^") for x in lo_lines("out/13a60001.hlo")) ==
+          sorted([x[1:] for x in LONG_LO] + ["files/c.zip"]),
+          "?LO %r" % lo_lines("out/13a60001.hlo"))
+    unpack_run(head='FileInbound: "%s"\n' % LONG_DIR)
+    check(sorted(subjects()) == ["a.zip b.zip", "files/c.zip", "m1"],
+          "unpacked later %r" % subjects())
+    for m in rp.netmail():
+        if m["subj"] == "a.zip b.zip":
+            check(any("KFS" in c for c in m["ctrl"]), "KFS %r" % m["ctrl"])
+    check(files_in("out") == [], "nothing is left: %r" % files_in("out"))
+
+
+@test
+def unpack_skipped_bad_packet(w):
+    """A bad packet with a skipped message: BadPackets gets the original
+    packet, ?LO is not changed."""
+    for mode in ("Skip", 'Move "bad"'):
+        data = long_case(pkt_attach("c.zip"),
+                         rp.pkt_msg(None, raw=rp.BROKEN), rp.pkt_msg("m3"))
+        lo = read("out/13a60001.hlo")
+        unpack_run(head="BadPackets: %s\n" % mode)
+        check(subjects()[:2] == ["m1", "files/c.zip"], "%s: unpacked %r" %
+              (mode, subjects()))
+        pkt = ("out/13a60001.hut" if mode == "Skip" else
+               "bad/" + files_in("bad")[0])
+        check(read(pkt) == data, mode + ": the whole packet")
+        check(read("out/13a60001.hlo") == lo, mode + ": ?LO is kept")
+    # the same in APktDir
+    data = long_case(pkt_attach("c.zip"), rp.pkt_msg(None, raw=rp.BROKEN),
+                     rp.pkt_msg("m3"))
+    os.makedirs("apkt")
+    os.rename("out/13a60001.hut", "apkt/12345678.pkt")
+    with open("out/13a60001.hlo", "a") as f:
+        f.write("^apkt/12345678.pkt\n")
+    lo = lo_lines("out/13a60001.hlo")
+    unpack_run(head='APktDir: "apkt"\n')
+    check(subjects()[:2] == ["m1", "files/c.zip"], "APKT: unpacked %r" %
+          subjects())
+    check(read("apkt/12345678.pkt") == data, "APKT: the whole packet")
+    check(lo_lines("out/13a60001.hlo") == lo, "APKT: ?LO %r" %
+          lo_lines("out/13a60001.hlo"))
+
+
+@test
+def unpack_skipped_write_error(w):
+    """The packet with a skipped message can not be written, or the base can
+    not: the packet and ?LO are not changed."""
+    rt.unix_only("permissions")
+    if os.getuid() == 0:
+        raise rt.Skip("root ignores permissions")
+    for what, mode in (("out/13a60001.hut", 0o444), ("netmail", 0o555)):
+        # the base fails after the skipped message too
+        data = long_case(pkt_attach("c.zip"))
+        if what == "netmail":
+            data = rp.pkt_write("out/13a60001.hut", [
+                pkt_attach("a.zip b.zip", body="Long"), pkt_attach("c.zip")])
+        lo = read("out/13a60001.hlo")
+        os.makedirs("netmail", exist_ok=True)
+        os.chmod(what, mode)
+        try:
+            log = unpack_run()
+        finally:
+            os.chmod(what, 0o755)
+        check(read("out/13a60001.hut") == data, what + ": packet is kept")
+        check(read("out/13a60001.hlo") == lo, what + ": ?LO is kept")
+        check(("Error writing" if what != "netmail" else
+               "Unable to write message") in log, what + ": log:\n" + log)
 
 
 @test
@@ -1057,7 +1204,7 @@ def unpack_write_error(w):
     """Unpack: when the base is read only, the packet is kept."""
     rt.unix_only("permissions")
     if os.getuid() == 0:
-        return
+        raise rt.Skip("root ignores permissions")
     data = rp.pkt_write("out/13a60001.hut", [pkt_attach("files/a.zip")])
     with open("out/13a60001.hlo", "w") as f:
         f.write("files/a.zip\n^apkt/00000001.pkt\nfiles/b.zip\n")

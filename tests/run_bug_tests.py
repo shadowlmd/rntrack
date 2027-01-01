@@ -221,7 +221,7 @@ def bad_msg_after_errors(w):
     not turn it into a locked or missing one."""
     rt.unix_only("permissions")
     if os.getuid() == 0:
-        return
+        raise rt.Skip("root ignores permissions")
     bad_msgs()
     # 1.msg is locked; ENOENT is left by the check of a missing flag file
     os.chmod("netmail/1.msg", 0)
@@ -267,7 +267,7 @@ def pkt_password_after_eacces(w):
     accessible before."""
     rt.unix_only("permissions")
     if os.getuid() == 0:
-        return
+        raise rt.Skip("root ignores permissions")
     os.makedirs("pktin")
     for n in ("1.pkt", "2.pkt"):
         rp.pkt_write("pktin/" + n, [rp.pkt_msg(n)])
