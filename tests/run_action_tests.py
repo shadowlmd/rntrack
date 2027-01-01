@@ -121,14 +121,16 @@ def call_splits_arguments(w):
 
 @test
 def call_shell_operators(w):
-    """Call: a shell operator in the config is an error, not an argument; in
-    quotes it is an ordinary character."""
+    """Call: characters of a shell are ordinary ones: the program gets them as
+    they are. Errors in the command."""
     prg = args_program()
     msg_create("netmail", 1, H_LOCAL, "one")
-    for op in ("> out.txt", "&& echo", "| cat", "< in.txt"):
-        got, log = call_args("%s @Subject %s" % (prg, op), rc=1)
-        check(got is None and "without a shell" in log, "%s: log:\n%s" %
-              (op, log))
+    for op in ("> out.txt", "&& echo", "| cat", "< in.txt", "; $HOME ~ *",
+               "a=1&b=2;c"):
+        got, log = call_args("%s @Subject %s" % (prg, op))
+        want = "".join("[%s]\n" % x for x in ["one"] + op.split())
+        check(got == want, "%s: got %r\n%s" % (op, got, log))
+        check(not os.path.exists("out.txt"), "%s: no redirection" % op)
     got, log = call_args('%s "a > b"' % prg)
     check(got == "[a > b]\n", "quoted: got %r\n%s" % (got, log))
     for cmd, text in (('%s "one' % prg, "Unclosed quote"),

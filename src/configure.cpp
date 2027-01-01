@@ -854,7 +854,8 @@ int SetSoftCheckInNodelists(void)
 
 // --------------------------------------------------------------------
 
-// Checks the command of the Action Call: it is run without a shell
+// Checks the command of the Action Call: it must not be empty or have an
+// unclosed quote
 int CheckCommand(const char * Cmd)
 {
     char ** Argv;

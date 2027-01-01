@@ -16,9 +16,6 @@
  *  $Id$
  */
 
-#ifndef __unix__
-    #include <process.h>
-#endif
 #ifndef __GNUC__
     #include <io.h>
     #include <direct.h>
@@ -29,9 +26,6 @@
     #include <dirent.h>
     #include <sys/stat.h>
     #include <errno.h>
-#endif
-#ifdef __unix__
-    #include <sys/wait.h>
 #endif
 #include <time.h>
 #include <stdio.h>
@@ -45,6 +39,12 @@
     #include <malloc.h>
 #endif
 #include "compiler.h"
+// compiler.h undefines __unix__ for DJGPP and EMX
+#ifdef __unix__
+    #include <sys/wait.h>
+#else
+    #include <process.h>
+#endif
 #include "log.hpp"
 #include "mytypes.hpp"
 #include "constant.hpp"
@@ -252,25 +252,22 @@ const char * SplitCommand(const char * Cmd, char ** & Argv)
 {
     char ** Args;
     char * Arg, * d;
-    const char * Err;
     char Quote;
     int Count;
 #ifdef __unix__
     static const char Quotes[] = "\"'";
-    static const char Operators[] = "<>|&;";
 #else
     static const char Quotes[] = "\"";
-    static const char Operators[] = "<>|&";
 #endif
 
-    Err   = NULL;
+    Quote = '\0';
     Count = 0;
     Args  = (char **)malloc(sizeof(char *) * (strlen(Cmd) / 2 + 2));
     Arg   = (char *)malloc(strlen(Cmd) + 1);
     CheckMem((char *)Args);
     CheckMem(Arg);
 
-    while(Err == NULL)
+    for(;;)
     {
         while(IsBlank(*Cmd))
         {
@@ -281,8 +278,6 @@ const char * SplitCommand(const char * Cmd, char ** & Argv)
         {
             break;
         }
-
-        Quote = '\0';
 
         for(d = Arg; *Cmd != '\0' && (Quote != '\0' || !IsBlank(*Cmd)); Cmd++)
         {
@@ -301,21 +296,10 @@ const char * SplitCommand(const char * Cmd, char ** & Argv)
                 *d++ = *++Cmd;
             }
 #endif
-            else if(Quote == '\0' && strchr(Operators, *Cmd) != NULL)
-            {
-                Err = "Programs are run without a shell: put < > | & ; in "
-                      "quotes or the command into a script.";
-                break;
-            }
             else
             {
                 *d++ = *Cmd;
             }
-        }
-
-        if(Quote != '\0')
-        {
-            Err = "Unclosed quote in the command.";
         }
 
         *d = '\0';
@@ -327,19 +311,14 @@ const char * SplitCommand(const char * Cmd, char ** & Argv)
     Args[Count] = NULL;
     free(Arg);
 
-    if(Count == 0)
+    if(Count != 0 && Quote == '\0')
     {
-        Err = "Empty command.";
+        Argv = Args;
+        return NULL;
     }
 
-    if(Err != NULL)
-    {
-        FreeCommand(Args);
-        return Err;
-    }
-
-    Argv = Args;
-    return NULL;
+    FreeCommand(Args);
+    return Count == 0 ? "Empty command." : "Unclosed quote in the command.";
 } // SplitCommand
 
 void FreeCommand(char ** Argv)
